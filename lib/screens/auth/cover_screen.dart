@@ -27,15 +27,13 @@ class _CoverScreenState extends State<CoverScreen> {
       PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 500),
         pageBuilder: (_, __, ___) => const LoginScreen(),
-        transitionsBuilder: (_, animation, __, child) {
-          final slide = Tween<Offset>(
+        transitionsBuilder: (_, anim, __, child) => SlideTransition(
+          position: Tween<Offset>(
             begin: const Offset(1.0, 0.0),
             end: Offset.zero,
-          ).animate(
-            CurvedAnimation(parent: animation, curve: Curves.easeInOut),
-          );
-          return SlideTransition(position: slide, child: child);
-        },
+          ).animate(CurvedAnimation(parent: anim, curve: Curves.easeInOut)),
+          child: child,
+        ),
       ),
     );
   }
@@ -60,14 +58,26 @@ class _CoverScreenState extends State<CoverScreen> {
           ),
         ),
         child: Center(
-          child: Text(
-            'SATPAMO',
-            style: GoogleFonts.inter(
-              fontSize: 52,
-              fontWeight: FontWeight.w900,
-              color: const Color(0xFFFFDD00),
-              letterSpacing: 2,
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Image.asset(
+                'assets/images/logo.png',
+                width: 130,
+                height: 130,
+                fit: BoxFit.contain,
+              ),
+              const SizedBox(height: 20),
+              Text(
+                'SATPAMO',
+                style: GoogleFonts.inter(
+                  fontSize: 52,
+                  fontWeight: FontWeight.w900,
+                  color: const Color(0xFFFFDD00),
+                  letterSpacing: 2,
+                ),
+              ),
+            ],
           ),
         ),
       ),

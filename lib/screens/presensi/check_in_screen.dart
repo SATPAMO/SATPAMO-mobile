@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../models/attendance_result.dart';
 import '../../services/api_service.dart';
+import '../../services/face_verification_service.dart';
 import '../../services/prefs_cache.dart';
 import '../../widgets/custom_popups.dart';
 import 'result_screen.dart';
@@ -57,6 +58,8 @@ class _CheckInScreenState extends State<CheckInScreen> {
   String? _mockReason;
 
   bool _isSubmitting = false;
+  bool _isVerifyingFace = false;
+  String _statusMessage = '';
 
   @override
   void initState() {
@@ -238,10 +241,46 @@ class _CheckInScreenState extends State<CheckInScreen> {
       return;
     }
 
-    setState(() => _isSubmitting = true);
+    setState(() {
+      _isSubmitting = true;
+      _isVerifyingFace = true;
+      _statusMessage = 'Memverifikasi wajah...';
+    });
 
+    // ── STEP 1: Verifikasi wajah via YOLO backend ───────────────────────────
+    if (_photoBase64 != null) {
+      try {
+        final faceResult = await FaceVerificationService.verify(_photoBase64!);
+        if (!mounted) return;
+
+        if (!faceResult.faceDetected) {
+          setState(() {
+            _isSubmitting = false;
+            _isVerifyingFace = false;
+            _statusMessage = '';
+          });
+          CustomPopups.showError(
+            context,
+            'Wajah tidak terdeteksi pada foto selfie. Pastikan wajah Anda terlihat jelas, pencahayaan cukup, dan tidak terhalang.',
+          );
+          return;
+        }
+      } catch (_) {
+        // Backend YOLO tidak tersedia — lanjut tanpa verifikasi (graceful degradation)
+        if (mounted) {
+          setState(() => _statusMessage = 'Mengirim data absensi...');
+        }
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _isVerifyingFace = false;
+      _statusMessage = 'Mengirim data absensi...';
+    });
+
+    // ── STEP 2: Kirim data absensi ke backend ───────────────────────────────
     try {
-      // Coba kirim ke backend API jika userId dan photo tersedia
       if (_userId != null && _userId!.isNotEmpty && _photoBase64 != null) {
         final lat = _currentPosition?.latitude ?? 0.0;
         final lon = _currentPosition?.longitude ?? 0.0;
@@ -258,10 +297,13 @@ class _CheckInScreenState extends State<CheckInScreen> {
             speed: _currentPosition?.speed,
             deviceTimestamp: _currentPosition?.timestamp.toIso8601String(),
             notes: 'Presensi ${widget.mataKuliah}',
-          ).timeout(const Duration(seconds: 6));
+          ).timeout(const Duration(seconds: 10));
 
           if (!mounted) return;
-          setState(() => _isSubmitting = false);
+          setState(() {
+            _isSubmitting = false;
+            _statusMessage = '';
+          });
 
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(
@@ -273,15 +315,53 @@ class _CheckInScreenState extends State<CheckInScreen> {
             ),
           );
           return;
-        } catch (_) {
-          // Jika backend offline/timeout, lanjut dengan local success model
+        } catch (e) {
+          final errorMsg = e.toString().replaceAll('Exception: ', '');
+          if (!mounted) return;
+          setState(() {
+            _isSubmitting = false;
+            _statusMessage = '';
+          });
+
+          // Tampilkan pesan error penolakan geofence/sesi dari server backend
+          showDialog(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              backgroundColor: const Color(0xFF0F263B),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              title: Row(
+                children: [
+                  const Icon(Icons.cancel, color: Colors.redAccent, size: 24),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Presensi Ditolak',
+                    style: GoogleFonts.inter(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                ],
+              ),
+              content: Text(
+                errorMsg,
+                style: GoogleFonts.inter(color: Colors.white70, fontSize: 13),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: Text('Tutup', style: GoogleFonts.inter(color: const Color(0xFF00A2FE), fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
+          );
+          return;
         }
       }
 
-      // Simulasi hasil presensi sukses (offline / fallback)
-      await Future.delayed(const Duration(milliseconds: 600));
+      // Fallback: simulasi sukses (offline)
+      await Future.delayed(const Duration(milliseconds: 400));
       if (!mounted) return;
-      setState(() => _isSubmitting = false);
+      setState(() {
+        _isSubmitting = false;
+        _statusMessage = '';
+      });
 
       final dummyResult = AttendanceResult(
         id: 'att-${DateTime.now().millisecondsSinceEpoch}',
@@ -322,7 +402,10 @@ class _CheckInScreenState extends State<CheckInScreen> {
       );
     } catch (e) {
       if (mounted) {
-        setState(() => _isSubmitting = false);
+        setState(() {
+          _isSubmitting = false;
+          _statusMessage = '';
+        });
         CustomPopups.showError(context, 'Gagal memproses presensi: $e');
       }
     }
@@ -331,23 +414,25 @@ class _CheckInScreenState extends State<CheckInScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        width: double.infinity,
-        height: double.infinity,
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              Color(0xFF00A2FE), // Biru langit cerah
-              Color(0xFF0D6FA8), // Transisi biru sedang
-              Color(0xFF0B1E2B), // Biru gelap bawah
-            ],
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            stops: [0.0, 0.45, 1.0],
-          ),
-        ),
-        child: SafeArea(
-          child: Column(
+      body: Stack(
+        children: [
+          Container(
+            width: double.infinity,
+            height: double.infinity,
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  Color(0xFF00A2FE),
+                  Color(0xFF0D6FA8),
+                  Color(0xFF0B1E2B),
+                ],
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0.0, 0.45, 1.0],
+              ),
+            ),
+            child: SafeArea(
+              child: Column(
             children: [
               const SizedBox(height: 14),
 
@@ -885,6 +970,58 @@ class _CheckInScreenState extends State<CheckInScreen> {
             ],
           ),
         ),
+      ),
+      // ── Loading overlay: verifikasi wajah / submit ───────────────────
+      if (_isSubmitting)
+            Container(
+              color: Colors.black.withValues(alpha: 0.55),
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 28,
+                    vertical: 24,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0B2545),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.15),
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const CircularProgressIndicator(
+                        color: Color(0xFF00A2FE),
+                        strokeWidth: 3,
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        _isVerifyingFace
+                            ? 'Memverifikasi wajah...'
+                            : 'Mengirim data absensi...',
+                        style: GoogleFonts.inter(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                      if (_isVerifyingFace) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Mendeteksi wajah menggunakan YOLO',
+                          style: GoogleFonts.inter(
+                            fontSize: 11,
+                            color: Colors.white.withValues(alpha: 0.55),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
