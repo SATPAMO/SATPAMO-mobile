@@ -30,6 +30,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String _userInitials = 'M';
   final Set<int> _loadedTabs = {0};
 
+  List<Map<String, dynamic>> _todaySchedules = [];
+  int _hadirCount = 0;
+  int _izinCount = 0;
+  int _alphaCount = 0;
+  int _attendanceRate = 100;
+  bool _isLoadingRealData = true;
+
   // Palette: teal-cyan → navy. Same identity as login screen.
   static const Color _bgTop = Color(0xFF00A2FE);
   static const Color _bgMid = Color(0xFF0D6FA8);
@@ -47,17 +54,84 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _fetchUserData() async {
     try {
       final prefs = await PrefsCache.instance;
-      final name = prefs.getString('userName')?.trim();
+      final cachedName = prefs.getString('userName')?.trim();
 
-      if (!mounted) return;
-      if (name != null && name.isNotEmpty) {
+      if (cachedName != null && cachedName.isNotEmpty && mounted) {
         setState(() {
-          _userName = name;
-          _userInitials = _extractInitials(name);
+          _userName = cachedName;
+          _userInitials = _extractInitials(cachedName);
         });
       }
-    } catch (_) {
-      // Fallback
+
+      // 1. Ambil data profil mahasiswa real
+      final userRes = await ApiService.getCurrentUser();
+      if (userRes['success'] == true) {
+        final mhs =
+            userRes['data']?['mahasiswa'] ??
+            userRes['data']?['user'] ??
+            userRes['data'];
+        if (mhs != null && mhs['name'] != null && mounted) {
+          setState(() {
+            _userName = mhs['name'].toString();
+            _userInitials = _extractInitials(_userName);
+          });
+        }
+      }
+
+      // 2. Ambil jadwal kelas real
+      final schedules = await ApiService.getMySchedules();
+      final todayName = _getTodayDayName();
+      final todayClasses = schedules.where((s) {
+        final hari = (s['hari'] ?? '').toString().toUpperCase();
+        return hari == todayName;
+      }).toList();
+
+      // 3. Ambil riwayat presensi real
+      final attendances = await ApiService.getMyAttendances();
+      int hadir = 0;
+      int izin = 0;
+      int alpha = 0;
+      for (final att in attendances) {
+        final st = (att['status'] ?? '').toString().toUpperCase();
+        if (st == 'PRESENT' || st == 'HADIR' || st == 'LATE') {
+          hadir++;
+        } else if (st == 'IZIN' || st == 'SAKIT') {
+          izin++;
+        } else if (st == 'ABSENT' || st == 'ALPHA') {
+          alpha++;
+        }
+      }
+      final total = attendances.length;
+      final rate = total > 0 ? ((hadir / total) * 100).round() : 100;
+
+      if (mounted) {
+        setState(() {
+          _todaySchedules = todayClasses.isNotEmpty ? todayClasses : schedules.take(2).toList();
+          _hadirCount = hadir;
+          _izinCount = izin;
+          _alphaCount = alpha;
+          _attendanceRate = rate;
+          _isLoadingRealData = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('[Dashboard] Fetch data error: $e');
+      if (mounted) {
+        setState(() => _isLoadingRealData = false);
+      }
+    }
+  }
+
+  String _getTodayDayName() {
+    switch (DateTime.now().weekday) {
+      case DateTime.monday: return 'SENIN';
+      case DateTime.tuesday: return 'SELASA';
+      case DateTime.wednesday: return 'RABU';
+      case DateTime.thursday: return 'KAMIS';
+      case DateTime.friday: return 'JUMAT';
+      case DateTime.saturday: return 'SABTU';
+      case DateTime.sunday: return 'MINGGU';
+      default: return 'SENIN';
     }
   }
 
@@ -139,8 +213,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _openCheckIn() {
-    Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => const CheckInScreen()));
+    final sched = _todaySchedules.isNotEmpty ? _todaySchedules.first : null;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CheckInScreen(
+          mataKuliah: sched?['namaKelas'] ?? 'Presensi',
+          kelasId: sched?['kelasId']?.toString(),
+        ),
+      ),
+    );
   }
 
   void _openScanQR() {
@@ -482,7 +563,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  // ── Today classes: glass accent #2 ──────────────────────────────────────────
+  // ── Today classes: real data with fallback ──────────────────────────────────
 
   Widget _buildTodayClassesSection() {
     return Column(
@@ -517,7 +598,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        '2 Matkul',
+                        '${_todaySchedules.length} Matkul',
                         style: GoogleFonts.inter(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -541,42 +622,89 @@ class _DashboardScreenState extends State<DashboardScreen> {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: Colors.white.withValues(alpha: 0.28),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.32),
-                  width: 1.2,
-                ),
-              ),
-              child: Column(
-                children: [
-                  ClassRow(
-                    time: '08:00',
-                    subject: 'Pemrograman Mobile',
-                    room: 'Ruang 207 • Dr. Arini',
-                    isPresent: true,
-                  ),
-                  const SizedBox(height: 10),
-                  const Divider(
-                    color: Colors.white24,
-                    height: 1,
-                    thickness: 0.5,
-                  ),
-                  const SizedBox(height: 10),
-                  ClassRow(
-                    time: '10:30',
-                    subject: 'Sistem Operasi',
-                    room: 'Ruang 304 • Pak Budi',
-                    isPresent: false,
-                    onTap: _openCheckIn,
-                  ),
-                ],
-              ),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.32),
+              width: 1.2,
             ),
+          ),
+          child: _isLoadingRealData
+              ? const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(
+                    child: CircularProgressIndicator(color: Colors.white),
+                  ),
+                )
+              : _todaySchedules.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 8),
+                  child: Center(
+                    child: Column(
+                      children: [
+                        const Icon(
+                          Icons.event_available_rounded,
+                          color: Color(0xFF0C2030),
+                          size: 32,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Tidak ada kelas perkuliahan hari ini',
+                          style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFF0C2030),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Silakan cek menu Jadwal untuk agenda berikutnya.',
+                          style: GoogleFonts.inter(
+                            fontSize: 11,
+                            color: const Color(0xFF1E3A5F),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : Column(
+                  children: [
+                    for (int i = 0; i < _todaySchedules.length; i++) ...[
+                      if (i > 0) ...[
+                        const SizedBox(height: 10),
+                        const Divider(
+                          color: Colors.white24,
+                          height: 1,
+                          thickness: 0.5,
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      ClassRow(
+                        time: '${_todaySchedules[i]['jamMulai'] ?? '08:00'}',
+                        subject: _todaySchedules[i]['namaKelas'] ?? 'Mata Kuliah',
+                        room: '${_todaySchedules[i]['ruangan'] ?? 'Ruang Kelas'} • ${_todaySchedules[i]['dosen'] ?? 'Dosen'}',
+                        isPresent: false,
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => CheckInScreen(
+                                mataKuliah: _todaySchedules[i]['namaKelas'] ?? 'Presensi',
+                                kelasId: _todaySchedules[i]['kelasId']?.toString(),
+                                jadwalRuang: '${_todaySchedules[i]['ruangan'] ?? ''} • ${_todaySchedules[i]['dosen'] ?? ''} • ${_todaySchedules[i]['jamMulai'] ?? ''}-${_todaySchedules[i]['jamSelesai'] ?? ''}',
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+        ),
       ],
     );
   }
 
-  // ── Attendance summary: solid surface (no extra glass; dose cap R-10) ────────
+  // ── Attendance summary: real data with fallback ─────────────────────────────
 
   Widget _buildAttendanceSummarySection() {
     return Column(
@@ -601,7 +729,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'Pemrograman Mobile',
+                      'Semua Presensi',
                       style: GoogleFonts.inter(
                         fontSize: 11,
                         fontWeight: FontWeight.w500,
@@ -635,15 +763,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: SummaryBox(label: 'Hadir', value: '12x'),
+                    child: SummaryBox(label: 'Hadir', value: '${_hadirCount}x'),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: SummaryBox(label: 'Izin', value: '2x'),
+                    child: SummaryBox(label: 'Izin', value: '${_izinCount}x'),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: SummaryBox(label: 'Alpha', value: '1x'),
+                    child: SummaryBox(label: 'Alpha', value: '${_alphaCount}x'),
                   ),
                 ],
               ),
@@ -669,7 +797,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                       alignment: Alignment.center,
                       child: Text(
-                        '92%',
+                        '$_attendanceRate%',
                         style: GoogleFonts.inter(
                           fontSize: 9.5,
                           fontWeight: FontWeight.w800,
@@ -680,7 +808,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Presensi bulan ini sudah 92% dari target. Lanjutkan konsistensi!',
+                        'Presensi Anda $_attendanceRate% dari target perkuliahan semester ini.',
                         style: GoogleFonts.inter(
                           fontSize: 12,
                           color: Colors.white.withValues(alpha: 0.92),

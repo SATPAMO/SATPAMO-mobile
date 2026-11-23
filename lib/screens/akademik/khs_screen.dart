@@ -3,6 +3,8 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../services/api_service.dart';
+
 class KhsScreen extends StatefulWidget {
   const KhsScreen({super.key});
 
@@ -11,16 +13,71 @@ class KhsScreen extends StatefulWidget {
 }
 
 class _KhsScreenState extends State<KhsScreen> {
-  final List<String> _semesters = [
-    'Semester 4 (2026 Genap)',
-    'Semester 3 (2026 Ganjil)',
-    'Semester 2 (2025 Genap)',
-    'Semester 1 (2025 Ganjil)',
-  ];
-  String? _selectedSemester;
+  bool _isLoading = true;
+  List<_KhsCourse> _courses = [];
 
-  final List<String> _jenisSemesters = ['Reguler', 'Pendek'];
-  String _selectedJenis = 'Reguler';
+  @override
+  void initState() {
+    super.initState();
+    _fetchData();
+  }
+
+  Future<void> _fetchData() async {
+    try {
+      final schedules = await ApiService.getMySchedules();
+      final attendancePerClass = await ApiService.getAttendancePerClass();
+
+      if (mounted) {
+        final uniqueNames = <String>{};
+        final List<_KhsCourse> courses = [];
+
+        for (final s in schedules) {
+          final name = s['namaKelas']?.toString() ?? '';
+          if (name.isEmpty || uniqueNames.contains(name)) continue;
+          uniqueNames.add(name);
+
+          final stats = attendancePerClass[name];
+          final hadir = stats?['hadir'] ?? 0;
+          final total = stats?['total'] ?? 0;
+          final rate = total > 0 ? ((hadir / total) * 100).round() : 0;
+
+          String grade = '-';
+          if (total > 0) {
+            if (rate >= 90) {
+              grade = 'A';
+            } else if (rate >= 80) {
+              grade = 'B+';
+            } else if (rate >= 70) {
+              grade = 'B';
+            } else if (rate >= 60) {
+              grade = 'C+';
+            } else if (rate >= 50) {
+              grade = 'C';
+            } else {
+              grade = 'D';
+            }
+          }
+
+          courses.add(_KhsCourse(
+            name: name,
+            sks: 3,
+            grade: grade,
+            attendanceRate: '$rate%',
+            hadir: hadir,
+            total: total,
+          ));
+        }
+
+        setState(() {
+          _courses = courses;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('[KHS] Error: $e');
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -31,9 +88,9 @@ class _KhsScreenState extends State<KhsScreen> {
         decoration: const BoxDecoration(
           gradient: LinearGradient(
             colors: [
-              Color(0xFF00A2FE), // Biru langit cerah
-              Color(0xFF0D6FA8), // Transisi biru sedang
-              Color(0xFF0B1E2B), // Biru gelap bawah
+              Color(0xFF00A2FE),
+              Color(0xFF0D6FA8),
+              Color(0xFF0B1E2B),
             ],
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
@@ -44,7 +101,6 @@ class _KhsScreenState extends State<KhsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Top Bar: Tombol Kembali + Title SATPAMO
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
                 child: Row(
@@ -77,8 +133,6 @@ class _KhsScreenState extends State<KhsScreen> {
                   ],
                 ),
               ),
-
-              // Title Card Banner: KARTU HASIL STUDI
               Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -125,188 +179,144 @@ class _KhsScreenState extends State<KhsScreen> {
                   ),
                 ),
               ),
-
               const SizedBox(height: 10),
-
-              // Filter Card: Pilih Semester & Jenis Semester
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
-                    child: Container(
-                      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.20),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.32),
-                          width: 1.2,
-                        ),
-                      ),
-                      child: Column(
-                        children: [
-                          // Baris 1: Pilih Semester
-                          Row(
-                            children: [
-                              SizedBox(
-                                width: 120,
-                                child: Text(
-                                  'Pilih Semester:',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: const Color(0xFF0C2030),
-                                  ),
-                                ),
+              Expanded(
+                child: _isLoading
+                    ? const Center(
+                        child: CircularProgressIndicator(color: Colors.white),
+                      )
+                    : _courses.isEmpty
+                        ? Center(
+                            child: Text(
+                              'Tidak ada KHS',
+                              style: GoogleFonts.inter(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF0C2030),
                               ),
-                              Expanded(
-                                child: Container(
-                                  padding: const EdgeInsets.only(bottom: 2),
-                                  decoration: const BoxDecoration(
-                                    border: Border(
-                                      bottom: BorderSide(
-                                        color: Color(0xFF1E3A5F),
-                                        width: 1.2,
-                                      ),
-                                    ),
-                                  ),
-                                  child: DropdownButtonHideUnderline(
-                                    child: DropdownButton<String>(
-                                      value: _selectedSemester,
-                                      isDense: true,
-                                      isExpanded: true,
-                                      icon: const Icon(
-                                        Icons.arrow_drop_down,
-                                        color: Color(0xFF0C2030),
-                                      ),
-                                      hint: Text(
-                                        'Pilih semester...',
-                                        style: GoogleFonts.inter(
-                                          fontSize: 12.5,
-                                          color: const Color(0xFF1E3A5F)
-                                              .withValues(alpha: 0.6),
-                                        ),
-                                      ),
-                                      dropdownColor: const Color(0xFF0D6FA8),
-                                      style: GoogleFonts.inter(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: const Color(0xFF0C2030),
-                                      ),
-                                      items: _semesters.map((s) {
-                                        return DropdownMenuItem<String>(
-                                          value: s,
-                                          child: Text(
-                                            s,
-                                            style: GoogleFonts.inter(
-                                              color: Colors.white,
-                                              fontSize: 12.5,
-                                            ),
-                                          ),
-                                        );
-                                      }).toList(),
-                                      onChanged: (val) {
-                                        setState(() {
-                                          _selectedSemester = val;
-                                        });
-                                      },
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
+                            ),
+                          )
+                        : ListView.separated(
+                            physics: const BouncingScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                            itemCount: _courses.length,
+                            separatorBuilder: (ctx, i) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (context, index) {
+                              final c = _courses[index];
+                              return _KhsCourseCard(course: c);
+                            },
                           ),
-
-                          const SizedBox(height: 14),
-
-                          // Baris 2: Jenis Semester
-                          Row(
-                            children: [
-                              SizedBox(
-                                width: 120,
-                                child: Text(
-                                  'Jenis Semester:',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: const Color(0xFF0C2030),
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: Container(
-                                  padding: const EdgeInsets.only(bottom: 2),
-                                  decoration: const BoxDecoration(
-                                    border: Border(
-                                      bottom: BorderSide(
-                                        color: Color(0xFF1E3A5F),
-                                        width: 1.2,
-                                      ),
-                                    ),
-                                  ),
-                                  child: DropdownButtonHideUnderline(
-                                    child: DropdownButton<String>(
-                                      value: _selectedJenis,
-                                      isDense: true,
-                                      isExpanded: true,
-                                      icon: const Icon(
-                                        Icons.arrow_drop_down,
-                                        color: Color(0xFF0C2030),
-                                      ),
-                                      dropdownColor: const Color(0xFF0D6FA8),
-                                      style: GoogleFonts.inter(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: const Color(0xFF0C2030),
-                                      ),
-                                      items: _jenisSemesters.map((j) {
-                                        return DropdownMenuItem<String>(
-                                          value: j,
-                                          child: Text(
-                                            j,
-                                            style: GoogleFonts.inter(
-                                              color: Colors.white,
-                                              fontSize: 12.5,
-                                            ),
-                                          ),
-                                        );
-                                      }).toList(),
-                                      onChanged: (val) {
-                                        if (val != null) {
-                                          setState(() => _selectedJenis = val);
-                                        }
-                                      },
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
-              const SizedBox(height: 36),
+class _KhsCourse {
+  final String name;
+  final int sks;
+  final String grade;
+  final String attendanceRate;
+  final int hadir;
+  final int total;
 
-              // Tampilan "Tidak ada KHS" (Persis seperti mockup)
-              Center(
-                child: Text(
-                  'Tidak ada KHS',
+  const _KhsCourse({
+    required this.name,
+    required this.sks,
+    required this.grade,
+    required this.attendanceRate,
+    required this.hadir,
+    required this.total,
+  });
+}
+
+class _KhsCourseCard extends StatelessWidget {
+  final _KhsCourse course;
+
+  const _KhsCourseCard({required this.course});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.22),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.30),
+          width: 1,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF0072DF), Color(0xFF004FA4)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              '${course.sks}\nSKS',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.inter(
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+                height: 1.2,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  course.name,
                   style: GoogleFonts.inter(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
                     color: const Color(0xFF0C2030),
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 2),
+                Text(
+                  'Kehadiran: ${course.hadir}/${course.total} (${course.attendanceRate})',
+                  style: GoogleFonts.inter(
+                    fontSize: 11,
+                    color: const Color(0xFF1E3A5F).withValues(alpha: 0.85),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFDD00),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              course.grade,
+              style: GoogleFonts.inter(
+                fontSize: 14,
+                fontWeight: FontWeight.w900,
+                color: const Color(0xFF0C2030),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

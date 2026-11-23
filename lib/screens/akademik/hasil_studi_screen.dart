@@ -3,39 +3,65 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-class HasilStudiScreen extends StatelessWidget {
+import '../../services/api_service.dart';
+
+class HasilStudiScreen extends StatefulWidget {
   const HasilStudiScreen({super.key});
 
-  static const List<_SemesterSummary> _semesterList = [
-    _SemesterSummary(
-      title: 'Semester 2026 Genap',
-      ipBeban: '4.00',
-      sks: '20',
-      matkul: '8',
-      ipk: '4.00',
-    ),
-    _SemesterSummary(
-      title: 'Semester 2026 Ganjil',
-      ipBeban: '4.00',
-      sks: '20',
-      matkul: '8',
-      ipk: '4.00',
-    ),
-    _SemesterSummary(
-      title: 'Semester 2025 Genap',
-      ipBeban: '4.00',
-      sks: '20',
-      matkul: '8',
-      ipk: '4.00',
-    ),
-    _SemesterSummary(
-      title: 'Semester 2025 Ganjil',
-      ipBeban: '4.00',
-      sks: '20',
-      matkul: '8',
-      ipk: '4.00',
-    ),
-  ];
+  @override
+  State<HasilStudiScreen> createState() => _HasilStudiScreenState();
+}
+
+class _HasilStudiScreenState extends State<HasilStudiScreen> {
+  bool _isLoading = true;
+  List<_SemesterSummary> _semesterList = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchData();
+  }
+
+  Future<void> _fetchData() async {
+    try {
+      final schedules = await ApiService.getMySchedules();
+      final attendancePerClass = await ApiService.getAttendancePerClass();
+
+      if (schedules.isNotEmpty && mounted) {
+        final int totalMatkul = attendancePerClass.keys.isNotEmpty
+            ? attendancePerClass.keys.length
+            : schedules.map((s) => s['namaKelas']).toSet().length;
+
+        int totalHadir = 0;
+        int totalAll = 0;
+        for (final entry in attendancePerClass.values) {
+          totalHadir += entry['hadir'] ?? 0;
+          totalAll += entry['total'] ?? 0;
+        }
+        final ipEstimate = totalAll > 0
+            ? (totalHadir / totalAll * 4).clamp(0.0, 4.0).toStringAsFixed(2)
+            : '-';
+        final totalSks = totalMatkul * 3;
+
+        setState(() {
+          _semesterList = [
+            _SemesterSummary(
+              title: 'Semester Aktif',
+              ipBeban: ipEstimate,
+              sks: '$totalSks',
+              matkul: '$totalMatkul',
+              ipk: ipEstimate,
+            ),
+          ];
+          _isLoading = false;
+        });
+        return;
+      }
+    } catch (e) {
+      debugPrint('[HasilStudi] Error: $e');
+    }
+    if (mounted) setState(() => _isLoading = false);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -46,9 +72,9 @@ class HasilStudiScreen extends StatelessWidget {
         decoration: const BoxDecoration(
           gradient: LinearGradient(
             colors: [
-              Color(0xFF00A2FE), // Biru langit cerah
-              Color(0xFF0D6FA8), // Transisi biru sedang
-              Color(0xFF0B1E2B), // Biru gelap bawah
+              Color(0xFF00A2FE),
+              Color(0xFF0D6FA8),
+              Color(0xFF0B1E2B),
             ],
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
@@ -59,7 +85,6 @@ class HasilStudiScreen extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Top Bar: Tombol Kembali + Title SATPAMO
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
                 child: Row(
@@ -92,8 +117,6 @@ class HasilStudiScreen extends StatelessWidget {
                   ],
                 ),
               ),
-
-              // Title Card Banner: HASIL STUDI
               Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -140,22 +163,45 @@ class HasilStudiScreen extends StatelessWidget {
                   ),
                 ),
               ),
-
               const SizedBox(height: 10),
-
-              // List Kartu Semester Rekap Hasil Studi
               Expanded(
-                child: ListView.separated(
-                  physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                  itemCount: _semesterList.length,
-                  separatorBuilder: (context, index) =>
-                      const SizedBox(height: 14),
-                  itemBuilder: (context, index) {
-                    final item = _semesterList[index];
-                    return _SemesterSummaryCard(item: item);
-                  },
-                ),
+                child: _isLoading
+                    ? const Center(
+                        child: CircularProgressIndicator(color: Colors.white),
+                      )
+                    : _semesterList.isEmpty
+                        ? Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.school_outlined,
+                                  color: Color(0xFF0C2030),
+                                  size: 40,
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  'Belum ada data hasil studi',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF0C2030),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        : ListView.separated(
+                            physics: const BouncingScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                            itemCount: _semesterList.length,
+                            separatorBuilder: (context, index) =>
+                                const SizedBox(height: 14),
+                            itemBuilder: (context, index) {
+                              final item = _semesterList[index];
+                              return _SemesterSummaryCard(item: item);
+                            },
+                          ),
               ),
             ],
           ),
@@ -199,65 +245,54 @@ class _SemesterSummaryCard extends StatelessWidget {
         ),
       ),
       child: Column(
+        children: [
+          Text(
+            item.title,
+            textAlign: TextAlign.center,
+            style: GoogleFonts.inter(
+              fontSize: 14.5,
+              fontWeight: FontWeight.w700,
+              color: const Color(0xFF0C2030),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
             children: [
-              // Judul Semester (Tengah)
-              Text(
-                item.title,
-                textAlign: TextAlign.center,
-                style: GoogleFonts.inter(
-                  fontSize: 14.5,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF0C2030),
+              Expanded(
+                child: _MetricBox(
+                  value: item.ipBeban,
+                  label: 'IP Beban',
+                  isYellow: false,
                 ),
               ),
-
-              const SizedBox(height: 12),
-
-              // Row 4 Kotak Metrik (IP Beban, SKS, Matkul, IPK)
-              Row(
-                children: [
-                  // 1. IP Beban (Kotak Putih)
-                  Expanded(
-                    child: _MetricBox(
-                      value: item.ipBeban,
-                      label: 'IP Beban',
-                      isYellow: false,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-
-                  // 2. SKS (Kotak Kuning Muda)
-                  Expanded(
-                    child: _MetricBox(
-                      value: item.sks,
-                      label: 'SKS',
-                      isYellow: true,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-
-                  // 3. Matkul (Kotak Putih)
-                  Expanded(
-                    child: _MetricBox(
-                      value: item.matkul,
-                      label: 'Matkul',
-                      isYellow: false,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-
-                  // 4. IPK (Kotak Kuning Muda)
-                  Expanded(
-                    child: _MetricBox(
-                      value: item.ipk,
-                      label: 'IPK',
-                      isYellow: true,
-                    ),
-                  ),
-                ],
+              const SizedBox(width: 8),
+              Expanded(
+                child: _MetricBox(
+                  value: item.sks,
+                  label: 'SKS',
+                  isYellow: true,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _MetricBox(
+                  value: item.matkul,
+                  label: 'Matkul',
+                  isYellow: false,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _MetricBox(
+                  value: item.ipk,
+                  label: 'IPK',
+                  isYellow: true,
+                ),
               ),
             ],
           ),
+        ],
+      ),
     );
   }
 }

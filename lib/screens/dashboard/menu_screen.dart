@@ -6,6 +6,7 @@ import '../presensi/absensi_screen.dart';
 import '../akademik/hasil_studi_screen.dart';
 import '../akademik/jadwal_presensi_screen.dart';
 import '../akademik/khs_screen.dart';
+import '../akademik/krs_screen.dart';
 
 class MenuScreen extends StatelessWidget {
   const MenuScreen({super.key});
@@ -26,8 +27,8 @@ class MenuScreen extends StatelessWidget {
     ),
     _MenuItem(
       label: 'Kartu Rencana Studi',
-      abbr: null,
-      icon: Icons.credit_card_rounded,
+      abbr: 'KRS',
+      icon: null,
     ),
   ];
 
@@ -114,22 +115,29 @@ class _MenuTile extends StatelessWidget {
       color: Colors.transparent,
       child: InkWell(
         onTap: () {
-          if (item.isAbsensi) {
+          debugPrint('[MenuScreen] Membuka menu: ${item.label}');
+          final label = item.label.toLowerCase();
+          if (item.isAbsensi || label.contains('absen')) {
             Navigator.of(context).push(
               MaterialPageRoute(
                 builder: (_) => const AbsensiScreen(isStandalone: true),
               ),
             );
-          } else if (item.label == 'Hasil Studi') {
-            Navigator.of(
-              context,
-            ).push(MaterialPageRoute(builder: (_) => const HasilStudiScreen()));
-          } else if (item.label == 'Kartu Hasil Studi') {
-            Navigator.of(context)
-                .push(MaterialPageRoute(builder: (_) => const KhsScreen()));
-          } else if (item.label == 'Jadwal & Presensi') {
+          } else if (label.contains('kartu hasil') || item.abbr == 'KHS') {
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const KhsScreen()),
+            );
+          } else if (label.contains('hasil studi') || item.abbr == 'HS') {
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const HasilStudiScreen()),
+            );
+          } else if (label.contains('jadwal')) {
             Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const JadwalPresensiScreen()),
+            );
+          } else if (label.contains('rencana') || item.abbr == 'KRS') {
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const KrsScreen()),
             );
           } else {
             CustomPopups.showNotification(

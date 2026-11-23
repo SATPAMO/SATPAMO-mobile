@@ -12,7 +12,7 @@ class ApiService {
 
   /// IP Wi-Fi laptop (adapter "Wi-Fi 2"). Bukan IP VMware (192.168.44.1).
   /// HP fisik di Wi-Fi yang sama memakai URL ini jika USB reverse tidak aktif.
-  static const String lanUrl = 'http://10.200.22.103:3001';
+  static const String lanUrl = 'http://192.168.100.12:3001';
 
   static String baseUrl = _initialBaseUrl();
   static String? _authToken;
@@ -132,6 +132,12 @@ class ApiService {
             } else if (!trimmedIdentifier.contains('@')) {
               await prefs.setString('userNim', trimmedIdentifier);
             }
+            if (user['jurusan'] != null) {
+              await prefs.setString('userJurusan', user['jurusan'].toString());
+            }
+            if (user['semester'] != null) {
+              await prefs.setString('userSemester', user['semester'].toString());
+            }
           }
 
           debugPrint('[ApiService] Login mahasiswa berhasil via $candidate');
@@ -162,9 +168,62 @@ class ApiService {
     };
   }
 
+  /// Aktivasi akun mahasiswa baru dengan verifikasi NIM & Nama di database master
+  static Future<Map<String, dynamic>> activateMahasiswa({
+    required String nim,
+    required String name,
+    String? email,
+    required String password,
+  }) async {
+    Object? lastError;
+    for (final candidate in candidateUrls()) {
+      try {
+        final uri = Uri.parse('$candidate/api/auth/register-mahasiswa');
+        final payload = <String, dynamic>{
+          'nim': nim.trim(),
+          'name': name.trim(),
+          if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+          'password': password,
+        };
+        final response = await http
+            .post(
+              uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode(payload),
+            )
+            .timeout(const Duration(seconds: 10));
+
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        if (response.statusCode == 200 || response.statusCode == 201) {
+          baseUrl = candidate;
+          return {
+            'success': true,
+            'message': data['message'] ?? 'Aktivasi berhasil!',
+            'data': data['data'],
+          };
+        } else {
+          return {
+            'success': false,
+            'message': data['message'] ?? 'Gagal aktivasi akun.',
+          };
+        }
+      } catch (e) {
+        lastError = e;
+        debugPrint('[ApiService] Gagal aktivasi via $candidate: $e');
+      }
+    }
+    return {
+      'success': false,
+      'message': 'Tidak dapat terhubung ke server: $lastError',
+    };
+  }
+
   static Future<Map<String, dynamic>> getCurrentUser() async {
     if (_authToken == null) {
-      return {'success': false, 'message': 'Belum login.'};
+      await loadToken();
+      if (_authToken == null) {
+        return {'success': false, 'message': 'Belum login.'};
+      }
     }
     try {
       final uri = Uri.parse('$baseUrl/api/auth/me');
@@ -172,11 +231,211 @@ class ApiService {
           .get(uri, headers: _defaultHeaders)
           .timeout(const Duration(seconds: 10));
       final data = jsonDecode(response.body) as Map<String, dynamic>;
+
+      if (response.statusCode == 200 && data['success'] == true) {
+        final mhs =
+            data['data']?['mahasiswa'] ??
+            data['data']?['user'] ??
+            data['data'];
+        if (mhs != null) {
+          final prefs = await PrefsCache.instance;
+          if (mhs['id'] != null) await prefs.setString('userId', mhs['id'].toString());
+          if (mhs['name'] != null) await prefs.setString('userName', mhs['name'].toString());
+          if (mhs['nim'] != null) await prefs.setString('userNim', mhs['nim'].toString());
+          if (mhs['email'] != null) await prefs.setString('userEmail', mhs['email'].toString());
+          if (mhs['jurusan'] != null) await prefs.setString('userJurusan', mhs['jurusan'].toString());
+          if (mhs['semester'] != null) await prefs.setString('userSemester', mhs['semester'].toString());
+        }
+      }
       return data;
     } catch (e) {
       debugPrint('[ApiService] getCurrentUser error: $e');
       return {'success': false, 'message': 'Gagal mengambil data user.'};
     }
+  }
+
+  /// Mengambil daftar kelas yang diikuti oleh mahasiswa login
+  static Future<List<Map<String, dynamic>>> getMyClasses() async {
+    if (_authToken == null) await loadToken();
+    try {
+      final uri = Uri.parse('$baseUrl/api/mahasiswa/me/kelas');
+      final response = await http
+          .get(uri, headers: _defaultHeaders)
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data['success'] == true && data['data'] is List) {
+          return List<Map<String, dynamic>>.from(data['data']);
+        }
+      }
+    } catch (e) {
+      debugPrint('[ApiService] getMyClasses error: $e');
+    }
+    return [];
+  }
+
+  /// Mengambil jadwal kuliah mahasiswa login
+  static Future<List<Map<String, dynamic>>> getMySchedules() async {
+    if (_authToken == null) await loadToken();
+    try {
+      final uri = Uri.parse('$baseUrl/api/mahasiswa/me/jadwal');
+      final response = await http
+          .get(uri, headers: _defaultHeaders)
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data['success'] == true && data['data'] is List) {
+          return List<Map<String, dynamic>>.from(data['data']);
+        }
+      }
+    } catch (e) {
+      debugPrint('[ApiService] getMySchedules error: $e');
+    }
+    return [];
+  }
+
+  /// Mengambil rekap riwayat presensi mahasiswa login
+  static Future<List<Map<String, dynamic>>> getMyAttendances() async {
+    if (_authToken == null) await loadToken();
+    final prefs = await PrefsCache.instance;
+    final nim = prefs.getString('userNim') ?? '';
+    final userId = prefs.getString('userId') ?? '';
+
+    try {
+      final uri = Uri.parse('$baseUrl/api/attendance?all=true${nim.isNotEmpty ? '&search=$nim' : ''}');
+      final response = await http
+          .get(uri, headers: _defaultHeaders)
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data['success'] == true && data['data'] is List) {
+          final list = List<Map<String, dynamic>>.from(data['data']);
+          if (userId.isNotEmpty || nim.isNotEmpty) {
+            return list.where((item) {
+              final itemUserId = item['mahasiswaId']?.toString() ??
+                  item['mahasiswa']?['id']?.toString();
+              final itemNim = item['nim']?.toString() ??
+                  item['mahasiswa']?['nim']?.toString();
+              return (userId.isNotEmpty && itemUserId == userId) ||
+                     (nim.isNotEmpty && itemNim == nim);
+            }).toList();
+          }
+          return list;
+        }
+      }
+    } catch (e) {
+      debugPrint('[ApiService] getMyAttendances error: $e');
+    }
+    return [];
+  }
+
+  /// Submit pengajuan izin / cuti ke backend
+  static Future<Map<String, dynamic>> submitIzin({
+    required String mahasiswaId,
+    required String date,
+    required String notes,
+    String? kelasId,
+    String status = 'IZIN',
+  }) async {
+    if (_authToken == null) await loadToken();
+    try {
+      final uri = Uri.parse('$baseUrl/api/attendance');
+      final body = jsonEncode({
+        'mahasiswaId': mahasiswaId,
+        'date': date,
+        'status': status,
+        'notes': notes,
+        if (kelasId != null && kelasId.isNotEmpty) 'kelasId': kelasId,
+      });
+
+      final response = await http
+          .post(uri, headers: _defaultHeaders, body: body)
+          .timeout(const Duration(seconds: 15));
+
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      return data;
+    } catch (e) {
+      debugPrint('[ApiService] submitIzin error: $e');
+      return {'success': false, 'message': 'Gagal mengajukan izin: $e'};
+    }
+  }
+
+  /// Mengambil data KRS mahasiswa (jika endpoint tersedia)
+  static Future<List<Map<String, dynamic>>> getMyKrs() async {
+    if (_authToken == null) await loadToken();
+    try {
+      final uri = Uri.parse('$baseUrl/api/mahasiswa/me/krs');
+      final response = await http
+          .get(uri, headers: _defaultHeaders)
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data['success'] == true && data['data'] is List) {
+          return List<Map<String, dynamic>>.from(data['data']);
+        }
+      }
+    } catch (e) {
+      debugPrint('[ApiService] getMyKrs error: $e');
+    }
+    return [];
+  }
+
+  /// Mengambil status sesi absensi aktif / geofence yang dikirim oleh dosen
+  static Future<Map<String, dynamic>?> getActiveGeofenceSession({String? kelasId}) async {
+    try {
+      final qs = (kelasId != null && kelasId.isNotEmpty) ? '?kelasId=$kelasId' : '';
+      final uri = Uri.parse('$baseUrl/api/attendance/session/geofence$qs');
+      final response = await http
+          .get(uri, headers: _defaultHeaders)
+          .timeout(const Duration(seconds: 6));
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data['success'] == true && data['data'] is Map) {
+          return Map<String, dynamic>.from(data['data']);
+        }
+      }
+    } catch (e) {
+      debugPrint('[ApiService] getActiveGeofenceSession error: $e');
+    }
+    return null;
+  }
+
+  /// Mengambil rekap attendance per kelas (grouped by namaKelas)
+  static Future<Map<String, Map<String, int>>> getAttendancePerClass() async {
+    final attendances = await getMyAttendances();
+    final schedules = await getMySchedules();
+
+    final Map<String, Map<String, int>> result = {};
+
+    // Initialize all classes from schedules
+    for (final s in schedules) {
+      final name = s['namaKelas']?.toString() ?? '';
+      if (name.isNotEmpty && !result.containsKey(name)) {
+        result[name] = {'hadir': 0, 'izin': 0, 'alpha': 0, 'total': 0};
+      }
+    }
+
+    // Count attendance per class
+    for (final att in attendances) {
+      final className = att['namaKelas']?.toString() ??
+          att['kelas']?['nama']?.toString() ??
+          att['kelas']?['namaKelas']?.toString() ??
+          att['className']?.toString() ??
+          '';
+      if (className.isEmpty) continue;
+
+      result.putIfAbsent(className, () => {'hadir': 0, 'izin': 0, 'alpha': 0, 'total': 0});
+      final st = (att['status'] ?? '').toString().toUpperCase();
+      result[className]!['total'] = (result[className]!['total'] ?? 0) + 1;
+      if (st == 'PRESENT' || st == 'HADIR' || st == 'LATE') {
+        result[className]!['hadir'] = (result[className]!['hadir'] ?? 0) + 1;
+      } else if (st == 'IZIN' || st == 'SAKIT') {
+        result[className]!['izin'] = (result[className]!['izin'] ?? 0) + 1;
+      } else if (st == 'ABSENT' || st == 'ALPHA') {
+        result[className]!['alpha'] = (result[className]!['alpha'] ?? 0) + 1;
+      }
+    }
+    return result;
   }
 
   // ─── Mahasiswa API ───────────────────────────────────────────────────────────
@@ -231,6 +490,7 @@ class ApiService {
     required String photoBase64,
     required double latitude,
     required double longitude,
+    String? kelasId,
     bool isMocked = false,
     double? accuracy,
     double? altitude,
@@ -252,6 +512,7 @@ class ApiService {
         'isMocked': isMocked,
         'deviceTimestamp': deviceTimestamp ?? DateTime.now().toIso8601String(),
       };
+      if (kelasId != null && kelasId.isNotEmpty) payload['kelasId'] = kelasId;
       if (accuracy != null) payload['accuracy'] = accuracy;
       if (altitude != null) payload['altitude'] = altitude;
       if (speed != null) payload['speed'] = speed;

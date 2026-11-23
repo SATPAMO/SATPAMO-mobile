@@ -7,6 +7,7 @@ import '../../services/api_service.dart';
 import '../../services/permission_service.dart';
 import '../../widgets/custom_popups.dart';
 import '../dashboard/dashboard_screen.dart';
+import 'aktivasi_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -208,6 +209,49 @@ class _LoginScreenState extends State<LoginScreen> {
                                           letterSpacing: 0.3,
                                         ),
                                       ),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+
+                            // ── Aktivasi Akun Mahasiswa Link ──────────
+                            Center(
+                              child: TextButton(
+                                onPressed: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => const AktivasiScreen(),
+                                    ),
+                                  );
+                                },
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                ),
+                                child: RichText(
+                                  text: TextSpan(
+                                    style: GoogleFonts.inter(
+                                      fontSize: 12,
+                                      color: Colors.white.withValues(
+                                        alpha: 0.8,
+                                      ),
+                                    ),
+                                    children: [
+                                      const TextSpan(
+                                        text: 'Belum aktivasi akun? ',
+                                      ),
+                                      TextSpan(
+                                        text: 'Aktivasi di sini',
+                                        style: GoogleFonts.inter(
+                                          fontWeight: FontWeight.w700,
+                                          color: const Color(0xFF93C5FD),
+                                          decoration: TextDecoration.underline,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
                           ],

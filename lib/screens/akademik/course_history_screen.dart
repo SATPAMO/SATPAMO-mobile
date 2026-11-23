@@ -3,25 +3,62 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-class CourseHistoryScreen extends StatelessWidget {
+import '../../services/api_service.dart';
+
+class CourseHistoryScreen extends StatefulWidget {
   final String mataKuliah;
 
   const CourseHistoryScreen({super.key, required this.mataKuliah});
 
-  // Dummy per-session data; in production wire to API
-  static const _dummyHistory = [
-    {'bab': 3, 'status': 'HADIR'},
-    {'bab': 2, 'status': 'ALPHA'},
-    {'bab': 1, 'status': 'IZIN'},
-  ];
+  @override
+  State<CourseHistoryScreen> createState() => _CourseHistoryScreenState();
+}
+
+class _CourseHistoryScreenState extends State<CourseHistoryScreen> {
+  bool _isLoading = true;
+  List<Map<String, dynamic>> _history = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchHistory();
+  }
+
+  Future<void> _fetchHistory() async {
+    try {
+      final allAttendances = await ApiService.getMyAttendances();
+      final filtered = allAttendances.where((att) {
+        final className = att['namaKelas']?.toString() ??
+            att['kelas']?['nama']?.toString() ??
+            att['kelas']?['namaKelas']?.toString() ??
+            att['className']?.toString() ??
+            '';
+        return className.toLowerCase().contains(widget.mataKuliah.toLowerCase()) ||
+            widget.mataKuliah.toLowerCase().contains(className.toLowerCase());
+      }).toList();
+
+      if (mounted) {
+        setState(() {
+          _history = filtered;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('[CourseHistoryScreen] Error: $e');
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
 
   Color _getStatusColor(String status) {
     switch (status.toUpperCase()) {
       case 'HADIR':
+      case 'PRESENT':
         return Colors.greenAccent.shade400;
       case 'ALPHA':
+      case 'ABSENT':
         return Colors.red.shade400;
       case 'IZIN':
+      case 'SAKIT':
         return Colors.yellow.shade400;
       default:
         return Colors.white;
@@ -31,13 +68,30 @@ class CourseHistoryScreen extends StatelessWidget {
   Color _getInnerBgColor(String status) {
     switch (status.toUpperCase()) {
       case 'HADIR':
+      case 'PRESENT':
         return Colors.greenAccent.withValues(alpha: 0.15);
       case 'ALPHA':
+      case 'ABSENT':
         return Colors.red.withValues(alpha: 0.15);
       case 'IZIN':
+      case 'SAKIT':
         return Colors.yellow.withValues(alpha: 0.15);
       default:
         return Colors.white.withValues(alpha: 0.1);
+    }
+  }
+
+  String _formatDate(String? rawDate) {
+    if (rawDate == null || rawDate.isEmpty) return 'Tanggal -';
+    try {
+      final dt = DateTime.parse(rawDate).toLocal();
+      const months = [
+        'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+        'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'
+      ];
+      return '${dt.day} ${months[dt.month - 1]} ${dt.year}';
+    } catch (_) {
+      return rawDate.length > 10 ? rawDate.substring(0, 10) : rawDate;
     }
   }
 
@@ -107,7 +161,7 @@ class CourseHistoryScreen extends StatelessWidget {
                           width: double.infinity,
                           padding: const EdgeInsets.symmetric(
                             horizontal: 24,
-                            vertical: 28,
+                            vertical: 24,
                           ),
                           decoration: BoxDecoration(
                             color: Colors.white.withValues(alpha: 0.15),
@@ -118,10 +172,10 @@ class CourseHistoryScreen extends StatelessWidget {
                             ),
                           ),
                           child: Text(
-                            mataKuliah,
+                            widget.mataKuliah,
                             style: GoogleFonts.inter(
                               color: Colors.white,
-                              fontSize: 28,
+                              fontSize: 24,
                               fontWeight: FontWeight.w800,
                               height: 1.2,
                             ),
@@ -131,81 +185,141 @@ class CourseHistoryScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 20),
 
-                    // History Items
-                    ..._dummyHistory.map((data) {
-                      final bab = data['bab'] as int;
-                      final status = data['status'] as String;
-
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 16.0),
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(20),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.18),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: Colors.white.withValues(alpha: 0.3),
-                              width: 1,
-                            ),
+                    if (_isLoading)
+                      const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(32.0),
+                          child: CircularProgressIndicator(color: Colors.white),
+                        ),
+                      )
+                    else if (_history.isEmpty)
+                      Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(32.0),
+                          child: Column(
+                            children: [
+                              const Icon(
+                                Icons.history_toggle_off_rounded,
+                                color: Colors.white70,
+                                size: 48,
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                'Belum ada riwayat presensi',
+                                style: GoogleFonts.inter(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Data presensi untuk mata kuliah ini akan muncul di sini setelah Anda melakukan absensi.',
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.inter(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
                           ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Capaian Pembelajaran : BAB $bab',
-                                    style: GoogleFonts.inter(
-                                      color: const Color(0xFF0C2030), // Dark text to match the mockup's readability if any, or keep it white? The mockup shows dark text for Capaian Pembelajaran.
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Container(
-                                    width: double.infinity,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                      vertical: 12,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: _getInnerBgColor(status),
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: _getStatusColor(status)
-                                            .withValues(alpha: 0.4),
-                                        width: 1,
-                                      ),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'Catatan ;',
-                                          style: GoogleFonts.inter(
-                                            color: const Color(0xFF0C2030),
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          status,
-                                          style: GoogleFonts.inter(
-                                            color: _getStatusColor(status),
-                                            fontSize: 18,
-                                            fontWeight: FontWeight.w800,
-                                            letterSpacing: 1.2,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
+                        ),
+                      )
+                    else
+                      ..._history.asMap().entries.map((entry) {
+                        final index = entry.key;
+                        final data = entry.value;
+                        final status = (data['status'] ?? 'HADIR').toString().toUpperCase();
+                        final dateStr = _formatDate(data['date']?.toString());
+                        final checkInTime = data['checkIn']?.toString() ?? '-';
+                        final notes = data['notes']?.toString();
+                        final babNumber = _history.length - index;
+
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 16.0),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(20),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.3),
+                                width: 1,
                               ),
                             ),
-                      );
-                    }),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      'Pertemuan $babNumber • $dateStr',
+                                      style: GoogleFonts.inter(
+                                        color: const Color(0xFF0C2030),
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    if (checkInTime != '-')
+                                      Text(
+                                        checkInTime,
+                                        style: GoogleFonts.inter(
+                                          color: const Color(0xFF1E3A5F),
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 12,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: _getInnerBgColor(status),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: _getStatusColor(status)
+                                          .withValues(alpha: 0.4),
+                                      width: 1,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        notes != null && notes.isNotEmpty
+                                            ? 'Catatan: $notes'
+                                            : 'Status Presensi:',
+                                        style: GoogleFonts.inter(
+                                          color: const Color(0xFF0C2030),
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        status,
+                                        style: GoogleFonts.inter(
+                                          color: _getStatusColor(status),
+                                          fontSize: 18,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 1.2,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
                   ],
                 ),
               ),

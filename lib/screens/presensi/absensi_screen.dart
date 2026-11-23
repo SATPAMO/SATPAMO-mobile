@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../services/api_service.dart';
 import 'check_in_screen.dart';
 import 'riwayat_screen.dart';
 import 'scan_qr_screen.dart';
@@ -18,10 +19,151 @@ class AbsensiScreen extends StatefulWidget {
 }
 
 class _AbsensiScreenState extends State<AbsensiScreen> {
-  // Toggle untuk mendemonstrasikan kedua kondisi:
-  // true = Dosen sudah membuat/membuka sesi presensi (ada kartu 'BELUM ABSEN')
-  // false = Dosen belum membuat absensi (tampilan kosong / menunggu sesi dimulai)
-  bool _isSessionAvailable = true;
+  bool _isLoading = true;
+  List<Map<String, dynamic>> _schedules = [];
+  List<Map<String, dynamic>> _attendances = [];
+  List<String> _courseNames = [];
+  String _selectedCourse = 'Pemrograman Mobile';
+
+  int _hadir = 0;
+  int _izin = 0;
+  int _alpha = 0;
+  bool _isCheckedInToday = false;
+
+  bool _isSessionActive = false;
+  Map<String, dynamic>? _activeSessionData;
+  bool _isCheckingSession = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchRealData();
+  }
+
+  Future<void> _fetchRealData() async {
+    try {
+      final schedules = await ApiService.getMySchedules();
+      final attendances = await ApiService.getMyAttendances();
+
+      final Set<String> courses = {};
+      for (final s in schedules) {
+        final name = s['namaKelas']?.toString() ?? '';
+        if (name.isNotEmpty) courses.add(name);
+      }
+      for (final a in attendances) {
+        final name = a['namaKelas']?.toString() ??
+            a['kelas']?['nama']?.toString() ??
+            a['kelas']?['namaKelas']?.toString() ??
+            '';
+        if (name.isNotEmpty) courses.add(name);
+      }
+
+      final courseList = courses.toList();
+      String selected = courseList.isNotEmpty ? courseList.first : 'Pemrograman Mobile';
+
+      // Cek apakah ada jadwal hari ini
+      final todayDay = _getTodayDayName();
+      final todaySched = schedules.firstWhere(
+        (s) => (s['hari'] ?? '').toString().toUpperCase() == todayDay,
+        orElse: () => <String, dynamic>{},
+      );
+      if (todaySched.isNotEmpty && todaySched['namaKelas'] != null) {
+        selected = todaySched['namaKelas'].toString();
+      }
+
+      if (mounted) {
+        setState(() {
+          _schedules = schedules;
+          _attendances = attendances;
+          _courseNames = courseList.isNotEmpty ? courseList : ['Pemrograman Mobile'];
+          _selectedCourse = selected;
+          _isLoading = false;
+        });
+        _calculateStatsForCourse(selected);
+        await _checkSessionForCourse(selected);
+      }
+    } catch (e) {
+      debugPrint('[AbsensiScreen] Error: $e');
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  String _getTodayDayName() {
+    switch (DateTime.now().weekday) {
+      case DateTime.monday: return 'SENIN';
+      case DateTime.tuesday: return 'SELASA';
+      case DateTime.wednesday: return 'RABU';
+      case DateTime.thursday: return 'KAMIS';
+      case DateTime.friday: return 'JUMAT';
+      case DateTime.saturday: return 'SABTU';
+      case DateTime.sunday: return 'MINGGU';
+      default: return 'SENIN';
+    }
+  }
+
+  void _calculateStatsForCourse(String courseName) {
+    int h = 0;
+    int iz = 0;
+    int al = 0;
+    bool checkedInToday = false;
+
+    final todayStr = DateTime.now().toIso8601String().substring(0, 10);
+
+    for (final att in _attendances) {
+      final name = att['namaKelas']?.toString() ??
+          att['kelas']?['nama']?.toString() ??
+          att['kelas']?['namaKelas']?.toString() ??
+          att['className']?.toString() ??
+          '';
+
+      if (name.toLowerCase() == courseName.toLowerCase()) {
+        final st = (att['status'] ?? '').toString().toUpperCase();
+        if (st == 'PRESENT' || st == 'HADIR' || st == 'LATE') {
+          h++;
+        } else if (st == 'IZIN' || st == 'SAKIT') {
+          iz++;
+        } else if (st == 'ABSENT' || st == 'ALPHA') {
+          al++;
+        }
+
+        final attDate = (att['date'] ?? '').toString();
+        if (attDate.startsWith(todayStr)) {
+          checkedInToday = true;
+        }
+      }
+    }
+
+    setState(() {
+      _hadir = h;
+      _izin = iz;
+      _alpha = al;
+      _isCheckedInToday = checkedInToday;
+    });
+  }
+
+  Future<void> _checkSessionForCourse(String courseName) async {
+    setState(() => _isCheckingSession = true);
+    try {
+      final sched = _schedules.firstWhere(
+        (s) => (s['namaKelas'] ?? '').toString().toLowerCase() == courseName.toLowerCase(),
+        orElse: () => <String, dynamic>{},
+      );
+      final kelasId = sched['kelasId']?.toString();
+      final session = await ApiService.getActiveGeofenceSession(kelasId: kelasId);
+
+      if (mounted) {
+        setState(() {
+          // Sesi dibuka jika data sesi ada (baik dalam mode Geofence aktif maupun Bebas Lokasi)
+          _isSessionActive = session != null;
+          _activeSessionData = session;
+          _isCheckingSession = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('[AbsensiScreen] Check session error: $e');
+      if (mounted) setState(() => _isCheckingSession = false);
+    }
+  }
 
   void _showIzinDialog() {
     showModalBottomSheet(
@@ -77,7 +219,7 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
             ),
             const SizedBox(height: 16),
             Text(
-              'Form pengajuan izin presensi untuk mata kuliah Pemrograman Mobile.',
+              'Form pengajuan izin presensi untuk mata kuliah $_selectedCourse.',
               style: GoogleFonts.inter(color: Colors.white70, fontSize: 13),
             ),
             const SizedBox(height: 20),
@@ -93,8 +235,8 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
                 Navigator.of(ctx).pop();
                 Navigator.of(context).push(
                   MaterialPageRoute(
-                    builder: (_) => const PengajuanIzinScreen(
-                      initialMataKuliah: 'Pemrograman Mobile',
+                    builder: (_) => PengajuanIzinScreen(
+                      initialMataKuliah: _selectedCourse,
                     ),
                   ),
                 );
@@ -114,13 +256,47 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
   }
 
   void _openCheckIn() {
-    Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => const CheckInScreen()));
+    final sched = _schedules.firstWhere(
+      (s) => (s['namaKelas'] ?? '').toString().toLowerCase() == _selectedCourse.toLowerCase(),
+      orElse: () => <String, dynamic>{},
+    );
+
+    final details = sched.isNotEmpty
+        ? '${sched['ruangan'] ?? 'Ruang Kelas'} • ${sched['dosen'] ?? 'Dosen'} • ${sched['jamMulai'] ?? ''}-${sched['jamSelesai'] ?? ''}'
+        : (_activeSessionData?['ruangan'] != null ? 'Ruang ${_activeSessionData!['ruangan']}' : 'Ruang Perkuliahan');
+
+    final isGeofenceEnabled = _activeSessionData?['isActive'] != false;
+    final kelasId = sched['kelasId']?.toString() ?? _activeSessionData?['kelasId']?.toString();
+
+    final targetLat = _activeSessionData?['latitude'] != null
+        ? double.tryParse(_activeSessionData!['latitude'].toString())
+        : null;
+    final targetLon = _activeSessionData?['longitude'] != null
+        ? double.tryParse(_activeSessionData!['longitude'].toString())
+        : null;
+    final maxRadius = _activeSessionData?['radius'] != null
+        ? (double.tryParse(_activeSessionData!['radius'].toString()) ?? 100.0)
+        : 100.0;
+
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CheckInScreen(
+          mataKuliah: _selectedCourse,
+          jadwalRuang: details,
+          kelasId: kelasId,
+          isGeofenceEnabled: isGeofenceEnabled,
+          targetLatitude: targetLat,
+          targetLongitude: targetLon,
+          maxRadius: maxRadius,
+        ),
+      ),
+    ).then((_) => _fetchRealData());
   }
 
   void _openScanQR() {
     Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => const ScanQrScreen()));
+        .push(MaterialPageRoute(builder: (_) => const ScanQrScreen()))
+        .then((_) => _fetchRealData());
   }
 
   void _openRiwayat() {
@@ -251,7 +427,7 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Header row: "Ringkasan absensi" & nama mata kuliah
+                    // Header row: "Ringkasan absensi" & pilihan mata kuliah
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -263,145 +439,230 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
                             color: const Color(0xFF0F172A),
                           ),
                         ),
-                        Text(
-                          'Pemrograman Mobile',
-                          style: GoogleFonts.inter(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: const Color(0xFF475569),
+                        if (_courseNames.length > 1)
+                          DropdownButtonHideUnderline(
+                            child: DropdownButton<String>(
+                              value: _courseNames.contains(_selectedCourse)
+                                  ? _selectedCourse
+                                  : _courseNames.first,
+                              dropdownColor: const Color(0xFF0F263B),
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF0C2030),
+                              ),
+                              items: _courseNames.map((name) {
+                                return DropdownMenuItem<String>(
+                                  value: name,
+                                  child: Text(
+                                    name.length > 18 ? '${name.substring(0, 16)}..' : name,
+                                    style: GoogleFonts.inter(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                );
+                              }).toList(),
+                              onChanged: (val) {
+                                if (val != null) {
+                                  setState(() => _selectedCourse = val);
+                                  _calculateStatsForCourse(val);
+                                  _checkSessionForCourse(val);
+                                }
+                              },
+                            ),
+                          )
+                        else
+                          Text(
+                            _selectedCourse,
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF475569),
+                            ),
                           ),
-                        ),
                       ],
                     ),
 
                     const SizedBox(height: 16),
 
-                    if (_isSessionAvailable) ...[
-                      // Kondisi 1: Dosen sudah membuat sesi absensi
+                    if (_isLoading)
+                      const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(24.0),
+                          child: CircularProgressIndicator(color: Colors.white),
+                        ),
+                      )
+                    else ...[
+                      // Kotak statistik (Hadir, Izin, Alpha) dari data riil
                       Row(
                         children: [
                           Expanded(
-                            child: _StatBox(label: 'Hadir', value: '11x'),
+                            child: _StatBox(label: 'Hadir', value: '${_hadir}x'),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: _StatBox(label: 'Izin', value: '2x'),
+                            child: _StatBox(label: 'Izin', value: '${_izin}x'),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            child: _StatBox(label: 'Alpha', value: '2x'),
+                            child: _StatBox(label: 'Alpha', value: '${_alpha}x'),
                           ),
                         ],
                       ),
 
                       const SizedBox(height: 16),
 
-                      // Tombol "BELUM ABSEN" (mengarahkan ke Check In Screen)
-                      Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          onTap: _openCheckIn,
-                          borderRadius: BorderRadius.circular(12),
-                          child: Container(
-                            height: 48,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFFECEC),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: const Color(0xFFEF5350),
-                                width: 1.2,
-                              ),
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              'BELUM ABSEN',
-                              style: GoogleFonts.inter(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: const Color(0xFFB71C1C),
-                                letterSpacing: 0.6,
-                              ),
+                      // Kondisi 1: Mahasiswa sudah absen hari ini
+                      if (_isCheckedInToday)
+                        Container(
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE8F5E9),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: const Color(0xFF4CAF50),
+                              width: 1.2,
                             ),
                           ),
-                        ),
-                      ),
-                    ] else ...[
-                      // Kondisi 2: Dosen belum membuat absensi (sesuai pertanyaan pengguna)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 24,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.50),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.6),
-                          ),
-                        ),
-                        child: Column(
-                          children: [
-                            Container(
-                              width: 52,
-                              height: 52,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF1F5F9),
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: const Color(0xFFCBD5E1),
-                                ),
+                          alignment: Alignment.center,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(
+                                Icons.check_circle_rounded,
+                                color: Color(0xFF2E7D32),
+                                size: 18,
                               ),
-                              child: const Icon(
-                                Icons.hourglass_empty_rounded,
-                                color: Color(0xFF64748B),
-                                size: 26,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              'Belum Ada Sesi Presensi Aktif',
-                              style: GoogleFonts.inter(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
-                                color: const Color(0xFF0F172A),
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Dosen belum membuka sesi absensi untuk mata kuliah ini. Halaman presensi akan aktif saat dosen memulai sesi.',
-                              textAlign: TextAlign.center,
-                              style: GoogleFonts.inter(
-                                fontSize: 12,
-                                height: 1.4,
-                                color: const Color(0xFF64748B),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFF0284C7),
-                                side: const BorderSide(
-                                  color: Color(0xFF0284C7),
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                              ),
-                              onPressed: () {
-                                setState(() => _isSessionAvailable = true);
-                              },
-                              icon: const Icon(Icons.refresh_rounded, size: 16),
-                              label: Text(
-                                'Cek Sesi Presensi',
+                              const SizedBox(width: 8),
+                              Text(
+                                'SUDAH ABSEN HARI INI',
                                 style: GoogleFonts.inter(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: const Color(0xFF2E7D32),
+                                  letterSpacing: 0.6,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      // Kondisi 2: Sesi absensi aktif dibuka dosen -> Tombol BELUM ABSEN muncul
+                      else if (_isSessionActive)
+                        Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: _openCheckIn,
+                            borderRadius: BorderRadius.circular(12),
+                            child: Container(
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFECEC),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: const Color(0xFFEF5350),
+                                  width: 1.2,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                'BELUM ABSEN',
+                                style: GoogleFonts.inter(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w800,
+                                  color: const Color(0xFFB71C1C),
+                                  letterSpacing: 0.6,
                                 ),
                               ),
                             ),
-                          ],
+                          ),
+                        )
+                      // Kondisi 3: Dosen belum membuka sesi absensi -> Tombol absen disembunyikan
+                      else
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 20,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.50),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.6),
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              Container(
+                                width: 48,
+                                height: 48,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF1F5F9),
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: const Color(0xFFCBD5E1),
+                                  ),
+                                ),
+                                child: const Icon(
+                                  Icons.hourglass_empty_rounded,
+                                  color: Color(0xFF64748B),
+                                  size: 24,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                'Belum Ada Sesi Presensi Aktif',
+                                style: GoogleFonts.inter(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: const Color(0xFF0F172A),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Dosen belum membuka sesi absensi untuk mata kuliah ini. Tombol absen akan otomatis muncul saat dosen memulai sesi.',
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.inter(
+                                  fontSize: 11.5,
+                                  height: 1.4,
+                                  color: const Color(0xFF64748B),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFF0284C7),
+                                  side: const BorderSide(
+                                    color: Color(0xFF0284C7),
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                ),
+                                onPressed: _isCheckingSession
+                                    ? null
+                                    : () => _checkSessionForCourse(_selectedCourse),
+                                icon: _isCheckingSession
+                                    ? const SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Color(0xFF0284C7),
+                                        ),
+                                      )
+                                    : const Icon(Icons.refresh_rounded, size: 16),
+                                label: Text(
+                                  _isCheckingSession ? 'Memeriksa...' : 'Cek Sesi Presensi',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
                     ],
                   ],
                 ),
@@ -411,10 +672,9 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
 
           const SizedBox(height: 18),
 
-          // 3 Action cards di bawah (Scan QR, Izin, Riwayat) persis seperti di gambar
+          // 3 Action cards di bawah (Scan QR, Izin, Riwayat)
           Row(
             children: [
-              // 1. Scan QR (Absen cepat)
               Expanded(
                 child: _QuickActionCard(
                   iconWidget: Container(
@@ -438,7 +698,6 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
 
               const SizedBox(width: 10),
 
-              // 2. Izin (Ajukan cuti)
               Expanded(
                 child: _QuickActionCard(
                   iconWidget: Container(
@@ -466,7 +725,6 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
 
               const SizedBox(width: 10),
 
-              // 3. Riwayat (Lihat riwayat)
               Expanded(
                 child: _QuickActionCard(
                   iconWidget: Container(
@@ -488,35 +746,6 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
                 ),
               ),
             ],
-          ),
-
-          const SizedBox(height: 24),
-
-          // Tombol simulasi switch status untuk melihat tampilan kosong vs aktif
-          Center(
-            child: TextButton.icon(
-              style: TextButton.styleFrom(
-                foregroundColor: Colors.white.withValues(alpha: 0.75),
-              ),
-              onPressed: () {
-                setState(() => _isSessionAvailable = !_isSessionAvailable);
-              },
-              icon: Icon(
-                _isSessionAvailable
-                    ? Icons.visibility_off_outlined
-                    : Icons.visibility_outlined,
-                size: 16,
-              ),
-              label: Text(
-                _isSessionAvailable
-                    ? 'Simulasikan Dosen Belum Buat Absensi (Kosong)'
-                    : 'Simulasikan Sesi Absensi Aktif',
-                style: GoogleFonts.inter(
-                  fontSize: 11,
-                  decoration: TextDecoration.underline,
-                ),
-              ),
-            ),
           ),
         ],
       ),
@@ -540,7 +769,6 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
         child: SafeArea(
           child: Column(
             children: [
-              // Top bar persis seperti gambar 1: tombol kembali `<` dan teks "SATPAMO"
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 4, 16, 0),
                 child: Row(
@@ -565,7 +793,7 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
                         textAlign: TextAlign.center,
                       ),
                     ),
-                    const SizedBox(width: 48), // balance back button
+                    const SizedBox(width: 48),
                   ],
                 ),
               ),
@@ -578,7 +806,6 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
   }
 }
 
-// ── Widget kotak statistik (Hadir, Izin, Alpha) ──────────────────────────────
 class _StatBox extends StatelessWidget {
   const _StatBox({required this.label, required this.value});
 
@@ -623,7 +850,6 @@ class _StatBox extends StatelessWidget {
   }
 }
 
-// ── Widget tombol aksi cepat (Scan QR, Izin, Riwayat) ────────────────────────
 class _QuickActionCard extends StatelessWidget {
   const _QuickActionCard({
     required this.iconWidget,

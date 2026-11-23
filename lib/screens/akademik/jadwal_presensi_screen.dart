@@ -3,12 +3,21 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../services/api_service.dart';
 import 'course_history_screen.dart';
 
-class JadwalPresensiScreen extends StatelessWidget {
+class JadwalPresensiScreen extends StatefulWidget {
   const JadwalPresensiScreen({super.key});
 
-  static const List<_DaySchedule> _scheduleData = [
+  @override
+  State<JadwalPresensiScreen> createState() => _JadwalPresensiScreenState();
+}
+
+class _JadwalPresensiScreenState extends State<JadwalPresensiScreen> {
+  bool _isLoading = true;
+  List<_DaySchedule> _displaySchedules = [];
+
+  static const List<_DaySchedule> _defaultScheduleData = [
     _DaySchedule(
       day: 'Kelas hari Senin',
       courseCount: 2,
@@ -82,6 +91,79 @@ class JadwalPresensiScreen extends StatelessWidget {
       ],
     ),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchRealSchedules();
+  }
+
+  Future<void> _fetchRealSchedules() async {
+    try {
+      final rawSchedules = await ApiService.getMySchedules();
+      final attendanceStats = await ApiService.getAttendancePerClass();
+
+      if (rawSchedules.isNotEmpty) {
+        final Map<String, List<_CourseItem>> dayMap = {};
+        for (final s in rawSchedules) {
+          final hariRaw = (s['hari'] ?? 'SENIN').toString().toUpperCase();
+          final dayLabel = _formatDayLabel(hariRaw);
+          final courseName = s['namaKelas']?.toString() ?? 'Mata Kuliah';
+          final stats = attendanceStats[courseName];
+          final hadir = stats?['hadir'] ?? 0;
+          final total = stats?['total'] ?? 0;
+          final rate = total > 0 ? '${((hadir / total) * 100).round()}%' : '-';
+
+          final course = _CourseItem(
+            sks: 3,
+            name: courseName,
+            details: '${s['ruangan'] ?? 'Ruang'} • ${s['dosen'] ?? 'Dosen'} • ${s['jamMulai'] ?? ''}-${s['jamSelesai'] ?? ''}',
+            attendanceRate: rate,
+          );
+          dayMap.putIfAbsent(dayLabel, () => []).add(course);
+        }
+
+        final List<_DaySchedule> parsed = [];
+        dayMap.forEach((day, courses) {
+          parsed.add(_DaySchedule(
+            day: day,
+            courseCount: courses.length,
+            courses: courses,
+          ));
+        });
+
+        if (mounted && parsed.isNotEmpty) {
+          setState(() {
+            _displaySchedules = parsed;
+            _isLoading = false;
+          });
+          return;
+        }
+      }
+    } catch (e) {
+      debugPrint('[JadwalPresensi] Error fetching real schedules: $e');
+    }
+
+    if (mounted) {
+      setState(() {
+        _displaySchedules = _defaultScheduleData;
+        _isLoading = false;
+      });
+    }
+  }
+
+  String _formatDayLabel(String hari) {
+    switch (hari) {
+      case 'SENIN': return 'Kelas hari Senin';
+      case 'SELASA': return 'Kelas hari Selasa';
+      case 'RABU': return 'Kelas hari Rabu';
+      case 'KAMIS': return 'Kelas hari Kamis';
+      case 'JUMAT': return 'Kelas hari Jumat';
+      case 'SABTU': return 'Kelas hari Sabtu';
+      case 'MINGGU': return 'Kelas hari Minggu';
+      default: return 'Kelas hari $hari';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -193,17 +275,21 @@ class JadwalPresensiScreen extends StatelessWidget {
 
               // Daftar Jadwal Semua Hari & Mata Kuliah
               Expanded(
-                child: ListView.separated(
-                  physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                  itemCount: _scheduleData.length,
-                  separatorBuilder: (context, index) =>
-                      const SizedBox(height: 14),
-                  itemBuilder: (context, index) {
-                    final daySchedule = _scheduleData[index];
-                    return _DayScheduleCard(daySchedule: daySchedule);
-                  },
-                ),
+                child: _isLoading
+                    ? const Center(
+                        child: CircularProgressIndicator(color: Colors.white),
+                      )
+                    : ListView.separated(
+                        physics: const BouncingScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                        itemCount: _displaySchedules.length,
+                        separatorBuilder: (context, index) =>
+                            const SizedBox(height: 14),
+                        itemBuilder: (context, index) {
+                          final daySchedule = _displaySchedules[index];
+                          return _DayScheduleCard(daySchedule: daySchedule);
+                        },
+                      ),
               ),
             ],
           ),

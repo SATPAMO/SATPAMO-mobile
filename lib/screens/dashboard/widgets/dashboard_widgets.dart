@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../services/api_service.dart';
+
 /// Avatar circle with gradient background displaying user initials
 class AvatarCircle extends StatelessWidget {
   const AvatarCircle({super.key, required this.initials, required this.size});
@@ -317,12 +319,72 @@ class AnimatedNavItem extends StatelessWidget {
 }
 
 /// Bottom sheet dialog showing attendance history list
-class RiwayatSheet extends StatelessWidget {
+class RiwayatSheet extends StatefulWidget {
   const RiwayatSheet({super.key, required this.onClose});
   final VoidCallback onClose;
 
   @override
+  State<RiwayatSheet> createState() => _RiwayatSheetState();
+}
+
+class _RiwayatSheetState extends State<RiwayatSheet> {
+  bool _isLoading = true;
+  List<Map<String, dynamic>> _attendances = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _fetchRecentAttendances();
+  }
+
+  Future<void> _fetchRecentAttendances() async {
+    try {
+      final data = await ApiService.getMyAttendances();
+      if (mounted) {
+        setState(() {
+          _attendances = data;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  String _formatTime(String? rawDate) {
+    if (rawDate == null || rawDate.isEmpty) return 'Tanggal -';
+    try {
+      final dt = DateTime.parse(rawDate).toLocal();
+      final now = DateTime.now();
+      final isToday = dt.year == now.year && dt.month == now.month && dt.day == now.day;
+      final timeStr = '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')} WIB';
+      if (isToday) return 'Hari ini, $timeStr';
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+      return '${dt.day} ${months[dt.month - 1]} ${dt.year}, $timeStr';
+    } catch (_) {
+      return rawDate.length > 10 ? rawDate.substring(0, 10) : rawDate;
+    }
+  }
+
+  String _formatStatus(String? status) {
+    final s = (status ?? '').toUpperCase();
+    if (s == 'HADIR' || s == 'PRESENT') return 'Hadir Tepat Waktu';
+    if (s == 'LATE') return 'Hadir Terlambat';
+    if (s == 'IZIN') return 'Izin';
+    if (s == 'SAKIT') return 'Izin Sakit';
+    if (s == 'ALPHA' || s == 'ABSENT') return 'Alpha';
+    return s.isNotEmpty ? s : 'Tercatat';
+  }
+
+  bool _isSuccess(String? status) {
+    final s = (status ?? '').toUpperCase();
+    return s == 'HADIR' || s == 'PRESENT' || s == 'LATE';
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final displayList = _attendances.take(4).toList();
+
     return Container(
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
       decoration: const BoxDecoration(
@@ -371,26 +433,44 @@ class RiwayatSheet extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          const RiwayatItem(
-            title: 'Pemrograman Mobile',
-            time: 'Hari ini, 08:12 WIB',
-            status: 'Hadir Tepat Waktu',
-            isSuccess: true,
-          ),
-          const SizedBox(height: 8),
-          const RiwayatItem(
-            title: 'Rekayasa Perangkat Lunak',
-            time: 'Kemarin, 13:05 WIB',
-            status: 'Hadir Tepat Waktu',
-            isSuccess: true,
-          ),
-          const SizedBox(height: 8),
-          const RiwayatItem(
-            title: 'Basis Data Lanjut',
-            time: '19 Sep 2026, 10:15 WIB',
-            status: 'Izin Sakit',
-            isSuccess: false,
-          ),
+          if (_isLoading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              ),
+            )
+          else if (displayList.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: Text(
+                  'Belum ada catatan riwayat presensi.',
+                  style: GoogleFonts.inter(color: Colors.white70, fontSize: 13),
+                ),
+              ),
+            )
+          else
+            ...displayList.map((att) {
+              final title = att['namaKelas']?.toString() ??
+                  att['kelas']?['nama']?.toString() ??
+                  att['kelas']?['namaKelas']?.toString() ??
+                  att['className']?.toString() ??
+                  'Mata Kuliah';
+              final time = _formatTime(att['date']?.toString() ?? att['createdAt']?.toString());
+              final status = _formatStatus(att['status']?.toString());
+              final isSuccess = _isSuccess(att['status']?.toString());
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: RiwayatItem(
+                  title: title,
+                  time: time,
+                  status: status,
+                  isSuccess: isSuccess,
+                ),
+              );
+            }),
           const SizedBox(height: 24),
           SizedBox(
             width: double.infinity,
@@ -402,7 +482,7 @@ class RiwayatSheet extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                 ),
               ),
-              onPressed: onClose,
+              onPressed: widget.onClose,
               child: Text(
                 'Tutup',
                 style: GoogleFonts.inter(
