@@ -56,4 +56,3 @@ class FaceVerifyResult {
     required this.message,
   });
 }
-

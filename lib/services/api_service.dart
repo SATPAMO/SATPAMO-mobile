@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/mahasiswa.dart';
 import '../models/attendance_result.dart';
+import '../models/notification_item.dart';
 import 'prefs_cache.dart';
 
 class ApiService {
@@ -534,6 +535,130 @@ class ApiService {
     } catch (e) {
       debugPrint('[ApiService] submitCheckIn error: $e');
       rethrow;
+    }
+  }
+
+  /// Submit presensi via Scan QR Code layar dosen atau PIN Darurat
+  static Future<AttendanceResult> submitQrCheckIn({
+    required String mahasiswaId,
+    String? qrCode,
+    String? pin,
+    String? kelasId,
+    double? latitude,
+    double? longitude,
+    String? notes,
+  }) async {
+    if (_authToken == null) await loadToken();
+    final uri = Uri.parse('$baseUrl/api/attendance/qr-check-in');
+    try {
+      final payload = <String, dynamic>{
+        'mahasiswaId': mahasiswaId,
+      };
+      if (qrCode != null && qrCode.trim().isNotEmpty) {
+        payload['qrCode'] = qrCode.trim();
+      }
+      if (pin != null && pin.trim().isNotEmpty) {
+        payload['pin'] = pin.trim();
+      }
+      if (kelasId != null && kelasId.isNotEmpty) {
+        payload['kelasId'] = kelasId;
+      }
+      if (latitude != null && longitude != null) {
+        payload['latitude'] = latitude;
+        payload['longitude'] = longitude;
+      }
+      if (notes != null && notes.isNotEmpty) {
+        payload['notes'] = notes;
+      }
+
+      final response = await http
+          .post(uri, headers: _defaultHeaders, body: jsonEncode(payload))
+          .timeout(const Duration(seconds: 15));
+
+      final data = jsonDecode(response.body);
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return AttendanceResult.fromJson(data);
+      } else {
+        final errorMsg = data['message'] ?? 'Gagal memproses presensi QR.';
+        throw Exception(errorMsg);
+      }
+    } catch (e) {
+      debugPrint('[ApiService] submitQrCheckIn error: $e');
+      rethrow;
+    }
+  }
+
+  // ─── Notifications API ──────────────────────────────────────────────────────
+
+  /// Mengambil daftar notifikasi mahasiswa login beserta jumlah yang belum dibaca.
+  static Future<Map<String, dynamic>> getNotifications() async {
+    if (_authToken == null) await loadToken();
+    if (_authToken == null) {
+      return {'success': false, 'data': <NotificationItem>[], 'unreadCount': 0};
+    }
+
+    try {
+      final uri = Uri.parse('$baseUrl/api/notifications');
+      final response = await http
+          .get(uri, headers: _defaultHeaders)
+          .timeout(const Duration(seconds: 10));
+      final body = jsonDecode(response.body) as Map<String, dynamic>;
+
+      if (response.statusCode == 200 && body['success'] == true) {
+        final rawList = (body['data'] as List?) ?? [];
+        final items = rawList
+            .map((e) => NotificationItem.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList();
+        final unreadCount = (body['unreadCount'] as int?) ??
+            items.where((n) => !n.isRead).length;
+        return {
+          'success': true,
+          'data': items,
+          'unreadCount': unreadCount,
+        };
+      }
+      return {
+        'success': false,
+        'message': body['message'] ?? 'Gagal memuat notifikasi.',
+        'data': <NotificationItem>[],
+        'unreadCount': 0,
+      };
+    } catch (e) {
+      debugPrint('[ApiService] getNotifications error: $e');
+      return {
+        'success': false,
+        'message': 'Gagal memuat notifikasi.',
+        'data': <NotificationItem>[],
+        'unreadCount': 0,
+      };
+    }
+  }
+
+  static Future<bool> markNotificationRead(String notificationId) async {
+    if (_authToken == null) await loadToken();
+    try {
+      final uri = Uri.parse('$baseUrl/api/notifications/$notificationId/read');
+      final response = await http
+          .patch(uri, headers: _defaultHeaders)
+          .timeout(const Duration(seconds: 8));
+      return response.statusCode == 200;
+    } catch (e) {
+      debugPrint('[ApiService] markNotificationRead error: $e');
+      return false;
+    }
+  }
+
+  static Future<bool> markAllNotificationsRead() async {
+    if (_authToken == null) await loadToken();
+    try {
+      final uri = Uri.parse('$baseUrl/api/notifications/read-all');
+      final response = await http
+          .patch(uri, headers: _defaultHeaders)
+          .timeout(const Duration(seconds: 8));
+      return response.statusCode == 200;
+    } catch (e) {
+      debugPrint('[ApiService] markAllNotificationsRead error: $e');
+      return false;
     }
   }
 }

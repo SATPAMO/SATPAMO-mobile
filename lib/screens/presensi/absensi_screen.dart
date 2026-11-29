@@ -294,8 +294,29 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
   }
 
   void _openScanQR() {
+    final sched = _schedules.firstWhere(
+      (s) => (s['namaKelas'] ?? '').toString().toLowerCase() == _selectedCourse.toLowerCase(),
+      orElse: () => <String, dynamic>{},
+    );
+
+    final details = sched.isNotEmpty
+        ? '${sched['ruangan'] ?? 'Ruang Kelas'} • ${sched['dosen'] ?? 'Dosen'} • ${sched['jamMulai'] ?? ''}-${sched['jamSelesai'] ?? ''}'
+        : (_activeSessionData?['ruangan'] != null
+            ? 'Ruang ${_activeSessionData!['ruangan']}'
+            : 'Ruang Perkuliahan');
+
+    final kelasId = sched['kelasId']?.toString() ?? _activeSessionData?['kelasId']?.toString();
+
     Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => const ScanQrScreen()))
+        .push(
+          MaterialPageRoute(
+            builder: (_) => ScanQrScreen(
+              mataKuliah: _selectedCourse,
+              jadwalRuang: details,
+              kelasId: kelasId,
+            ),
+          ),
+        )
         .then((_) => _fetchRealData());
   }
 
@@ -429,7 +450,6 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
                   children: [
                     // Header row: "Ringkasan absensi" & pilihan mata kuliah
                     Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
                           'Ringkasan absensi',
@@ -439,46 +459,55 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
                             color: const Color(0xFF0F172A),
                           ),
                         ),
+                        const SizedBox(width: 8),
                         if (_courseNames.length > 1)
-                          DropdownButtonHideUnderline(
-                            child: DropdownButton<String>(
-                              value: _courseNames.contains(_selectedCourse)
-                                  ? _selectedCourse
-                                  : _courseNames.first,
-                              dropdownColor: const Color(0xFF0F263B),
-                              style: GoogleFonts.inter(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: const Color(0xFF0C2030),
-                              ),
-                              items: _courseNames.map((name) {
-                                return DropdownMenuItem<String>(
-                                  value: name,
-                                  child: Text(
-                                    name.length > 18 ? '${name.substring(0, 16)}..' : name,
-                                    style: GoogleFonts.inter(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w600,
+                          Flexible(
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<String>(
+                                isExpanded: true,
+                                value: _courseNames.contains(_selectedCourse)
+                                    ? _selectedCourse
+                                    : _courseNames.first,
+                                dropdownColor: const Color(0xFF0F263B),
+                                style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF0C2030),
+                                ),
+                                items: _courseNames.map((name) {
+                                  return DropdownMenuItem<String>(
+                                    value: name,
+                                    child: Text(
+                                      name.length > 18 ? '${name.substring(0, 16)}..' : name,
+                                      style: GoogleFonts.inter(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
-                                  ),
-                                );
-                              }).toList(),
-                              onChanged: (val) {
-                                if (val != null) {
-                                  setState(() => _selectedCourse = val);
-                                  _calculateStatsForCourse(val);
-                                  _checkSessionForCourse(val);
-                                }
-                              },
+                                  );
+                                }).toList(),
+                                onChanged: (val) {
+                                  if (val != null) {
+                                    setState(() => _selectedCourse = val);
+                                    _calculateStatsForCourse(val);
+                                    _checkSessionForCourse(val);
+                                  }
+                                },
+                              ),
                             ),
                           )
                         else
-                          Text(
-                            _selectedCourse,
-                            style: GoogleFonts.inter(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: const Color(0xFF475569),
+                          Flexible(
+                            child: Text(
+                              _selectedCourse,
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
+                              textAlign: TextAlign.end,
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF475569),
+                              ),
                             ),
                           ),
                       ],

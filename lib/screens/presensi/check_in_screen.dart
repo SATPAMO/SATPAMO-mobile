@@ -11,6 +11,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../models/attendance_result.dart';
 import '../../services/api_service.dart';
+import '../../services/notification_service.dart';
 import '../../services/face_verification_service.dart';
 import '../../services/prefs_cache.dart';
 import '../../widgets/custom_popups.dart';
@@ -571,6 +572,8 @@ class _CheckInScreenState extends State<CheckInScreen> {
             _isSubmitting = false;
             _statusMessage = '';
           });
+
+          NotificationService.syncFromBackend(showLocalAlerts: true);
 
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(

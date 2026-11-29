@@ -3,6 +3,10 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../models/notification_item.dart';
+import '../../services/api_service.dart';
+import '../../services/notification_service.dart';
+
 class NotifikasiScreen extends StatefulWidget {
   const NotifikasiScreen({super.key});
 
@@ -12,116 +16,105 @@ class NotifikasiScreen extends StatefulWidget {
 
 class _NotifikasiScreenState extends State<NotifikasiScreen> {
   String _activeFilter = 'Semua';
-
-  late List<_NotificationModel> _notifications;
+  bool _isLoading = true;
+  String? _errorMessage;
+  List<NotificationItem> _notifications = [];
 
   @override
   void initState() {
     super.initState();
-    _notifications = [
-      _NotificationModel(
-        id: '1',
-        sender: 'Sistem',
-        time: '08.00',
-        section: 'Hari ini • Senin, 12 Okt',
-        categoryTag: 'PENGINGAT KELAS',
-        body: 'Pagi! Kelas Basis Data dimulai 30 menit lagi. Siapkan catatanmu, ya.',
-        timeSchedule: '08.30-10.10 WIB',
-        classMode: 'Daring',
-        actionLabel: 'Buka Google Meet',
-        actionUrl: 'meet.google.com/abc-defg-hij',
-        isUnread: true,
-        type: _NotificationType.sistem,
-      ),
-      _NotificationModel(
-        id: '2',
-        sender: 'Dr. Rina Putri',
-        time: '07.45',
-        section: 'Hari ini • Senin, 12 Okt',
-        categoryTag: 'Statistika • Perubahan jadwal',
-        body: 'Selamat pagi. Kelas hari ini dipindah ke pukul 13.00 di ruang B.204. Sampai bertemu!',
-        isUnread: true,
-        avatarInitials: 'RP',
-        type: _NotificationType.dosen,
-      ),
-      _NotificationModel(
-        id: '3',
-        sender: 'Sistem',
-        time: '07.30',
-        section: 'Hari ini • Senin, 12 Okt',
-        categoryTag: 'PENGINGAT KELAS',
-        body: 'Ada kelas Interaksi Manusia & Komputer hari ini. Jangan lupa hadir, ya!',
-        timeSchedule: '10.30-12.10 WIB',
-        classMode: 'Luring',
-        roomLocation: 'Ruang A.302 • Gedung A',
-        isUnread: true,
-        type: _NotificationType.sistem,
-      ),
-      _NotificationModel(
-        id: '4',
-        sender: 'Arif Pratama, M.Kom.',
-        time: '19.20',
-        section: 'Kemarin • Minggu, 11 Okt',
-        categoryTag: 'Pemrograman Web • Pengingat tugas',
-        body: 'Tugas wireframe dikumpulkan besok sebelum 23.59 melalui LMS. Sertakan tautan Figma kalian, ya.',
-        isUnread: false,
-        avatarInitials: 'AP',
-        type: _NotificationType.dosen,
-      ),
-      _NotificationModel(
-        id: '5',
-        sender: 'Dr. Rina Putri',
-        time: '16.05',
-        section: 'Kemarin • Minggu, 11 Okt',
-        categoryTag: 'Statistika • Materi perkuliahan',
-        body: 'Materi pertemuan 6 sudah tersedia di LMS. Silakan dibaca sebelum kelas berikutnya.',
-        isUnread: false,
-        avatarInitials: 'RP',
-        type: _NotificationType.dosen,
-      ),
-    ];
+    _loadNotifications();
   }
 
-  void _markAllAsRead() {
+  Future<void> _loadNotifications() async {
     setState(() {
-      for (final n in _notifications) {
-        n.isUnread = false;
-      }
+      _isLoading = true;
+      _errorMessage = null;
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Semua notifikasi ditandai sudah dibaca.'),
-        backgroundColor: Color(0xFF0072DF),
-        duration: Duration(seconds: 2),
-      ),
-    );
+
+    final res = await ApiService.getNotifications();
+    if (!mounted) return;
+
+    if (res['success'] == true) {
+      final items = (res['data'] as List<NotificationItem>?) ?? [];
+      final unread = (res['unreadCount'] as int?) ??
+          items.where((n) => !n.isRead).length;
+      NotificationService.unreadCountNotifier.value = unread;
+      setState(() {
+        _notifications = items;
+        _isLoading = false;
+      });
+    } else {
+      setState(() {
+        _isLoading = false;
+        _errorMessage =
+            res['message']?.toString() ?? 'Gagal memuat notifikasi.';
+      });
+    }
   }
 
-  List<_NotificationModel> get _filteredList {
+  Future<void> _markAllAsRead() async {
+    final ok = await ApiService.markAllNotificationsRead();
+    if (!mounted) return;
+
+    if (ok) {
+      setState(() {
+        for (final n in _notifications) {
+          n.isRead = true;
+        }
+      });
+      NotificationService.unreadCountNotifier.value = 0;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Semua notifikasi ditandai sudah dibaca.'),
+          backgroundColor: Color(0xFF0072DF),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Gagal memperbarui status notifikasi.'),
+          backgroundColor: Color(0xFFB91C1C),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  Future<void> _markSingleAsRead(NotificationItem item) async {
+    if (item.isRead) return;
+    setState(() => item.isRead = true);
+    NotificationService.unreadCountNotifier.value =
+        _notifications.where((n) => !n.isRead).length;
+    await ApiService.markNotificationRead(item.id);
+  }
+
+  List<NotificationItem> get _filteredList {
     switch (_activeFilter) {
       case 'Belum dibaca':
-        return _notifications.where((n) => n.isUnread).toList();
+        return _notifications.where((n) => !n.isRead).toList();
       case 'Sistem':
         return _notifications
-            .where((n) => n.type == _NotificationType.sistem)
+            .where((n) => n.type == NotificationType.sistem)
             .toList();
       case 'Dosen':
         return _notifications
-            .where((n) => n.type == _NotificationType.dosen)
+            .where((n) => n.type == NotificationType.dosen)
             .toList();
       default:
         return _notifications;
     }
   }
 
-  int get _unreadCount => _notifications.where((n) => n.isUnread).length;
+  int get _unreadCount => _notifications.where((n) => !n.isRead).length;
 
   @override
   Widget build(BuildContext context) {
     final filtered = _filteredList;
-    final Map<String, List<_NotificationModel>> grouped = {};
+    final Map<String, List<NotificationItem>> grouped = {};
     for (final item in filtered) {
-      grouped.putIfAbsent(item.section, () => []).add(item);
+      grouped.putIfAbsent(item.sectionLabel, () => []).add(item);
     }
 
     return Scaffold(
@@ -131,9 +124,9 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
         decoration: const BoxDecoration(
           gradient: LinearGradient(
             colors: [
-              Color(0xFF00A2FE), // Biru langit cerah
-              Color(0xFF0D6FA8), // Transisi biru sedang
-              Color(0xFF0B1E2B), // Biru gelap bawah
+              Color(0xFF00A2FE),
+              Color(0xFF0D6FA8),
+              Color(0xFF0B1E2B),
             ],
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
@@ -144,7 +137,6 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Top Bar: Tombol Kembali + Title SATPAMO
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
                 child: Row(
@@ -177,8 +169,6 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
                   ],
                 ),
               ),
-
-              // Title Card Banner: NOTIFIKASI
               Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 16,
@@ -198,37 +188,55 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
                           width: 1.2,
                         ),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      child: Row(
                         children: [
-                          Text(
-                            'NOTIFIKASI',
-                            style: GoogleFonts.inter(
-                              fontSize: 24,
-                              fontWeight: FontWeight.w900,
-                              color: const Color(0xFFFFDD00),
-                              letterSpacing: 0.8,
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'NOTIFIKASI',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 24,
+                                    fontWeight: FontWeight.w900,
+                                    color: const Color(0xFFFFDD00),
+                                    letterSpacing: 0.8,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Kabar kuliah dan status presensi Anda.',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    color: Colors.white.withValues(alpha: 0.92),
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Kabar kuliahmu, di satu tempat.',
-                            style: GoogleFonts.inter(
-                              fontSize: 13,
-                              color: Colors.white.withValues(alpha: 0.88),
-                              fontWeight: FontWeight.w500,
+                          if (_unreadCount > 0)
+                            TextButton(
+                              onPressed: _markAllAsRead,
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(44, 44),
+                                foregroundColor: const Color(0xFFFFDD00),
+                              ),
+                              child: Text(
+                                'Tandai dibaca',
+                                style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
                             ),
-                          ),
                         ],
                       ),
                     ),
                   ),
                 ),
               ),
-
               const SizedBox(height: 8),
-
-              // Filter Pills Row
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: SingleChildScrollView(
@@ -237,8 +245,9 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
                   child: Row(
                     children: [
                       _buildFilterPill(
-                        label:
-                            'Semua (${_unreadCount > 0 ? _unreadCount : _notifications.length})',
+                        label: _unreadCount > 0
+                            ? 'Semua ($_unreadCount baru)'
+                            : 'Semua (${_notifications.length})',
                         filterKey: 'Semua',
                       ),
                       const SizedBox(width: 8),
@@ -254,87 +263,167 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
                   ),
                 ),
               ),
-
               const SizedBox(height: 10),
-
-              // Daftar Notifikasi per Section
               Expanded(
-                child: grouped.isEmpty
-                    ? Center(
-                        child: Text(
-                          'Tidak ada notifikasi.',
-                          style: GoogleFonts.inter(
-                            color: Colors.white70,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      )
-                    : ListView.builder(
-                        physics: const BouncingScrollPhysics(),
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                        itemCount: grouped.keys.length,
-                        itemBuilder: (context, idx) {
-                          final sectionTitle = grouped.keys.elementAt(idx);
-                          final items = grouped[sectionTitle]!;
-                          final isToday = sectionTitle.contains('Hari ini');
-
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              // Section Header Row
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                  left: 4,
-                                  right: 4,
-                                  top: 8,
-                                  bottom: 8,
-                                ),
-                                child: Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Text(
-                                      sectionTitle,
-                                      style: GoogleFonts.inter(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.white.withValues(
-                                          alpha: 0.85,
-                                        ),
-                                      ),
-                                    ),
-                                    if (isToday && _unreadCount > 0)
-                                      InkWell(
-                                        onTap: _markAllAsRead,
-                                        child: Text(
-                                          'Tandai dibaca',
-                                          style: GoogleFonts.inter(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: const Color(0xFFFFDD00),
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-
-                              // Notification Cards in Section
-                              ...items.map((item) {
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 12),
-                                  child: _NotificationCard(item: item),
-                                );
-                              }),
-                            ],
-                          );
-                        },
-                      ),
+                child: _buildBody(grouped),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildBody(Map<String, List<NotificationItem>> grouped) {
+    if (_isLoading) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(color: Colors.white),
+            const SizedBox(height: 12),
+            Text(
+              'Memuat notifikasi...',
+              style: GoogleFonts.inter(
+                color: Colors.white.withValues(alpha: 0.9),
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (_errorMessage != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.cloud_off_rounded,
+                color: Colors.white70,
+                size: 40,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.inter(
+                  color: Colors.white,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 14),
+              ElevatedButton(
+                onPressed: _loadNotifications,
+                style: ElevatedButton.styleFrom(
+                  minimumSize: const Size(120, 44),
+                  backgroundColor: const Color(0xFFFFDD00),
+                  foregroundColor: const Color(0xFF0C2030),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: Text(
+                  'Coba lagi',
+                  style: GoogleFonts.inter(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (grouped.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _loadNotifications,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            SizedBox(
+              height: MediaQuery.of(context).size.height * 0.42,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 32),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.notifications_none_rounded,
+                        color: Colors.white.withValues(alpha: 0.75),
+                        size: 42,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        _activeFilter == 'Semua'
+                            ? 'Belum ada notifikasi. Pengingat kelas dan status presensi akan muncul di sini.'
+                            : 'Tidak ada notifikasi pada filter "$_activeFilter".',
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.inter(
+                          color: Colors.white.withValues(alpha: 0.85),
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _loadNotifications,
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        itemCount: grouped.keys.length,
+        itemBuilder: (context, idx) {
+          final sectionTitle = grouped.keys.elementAt(idx);
+          final items = grouped[sectionTitle]!;
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(
+                  left: 4,
+                  right: 4,
+                  top: 8,
+                  bottom: 8,
+                ),
+                child: Text(
+                  sectionTitle,
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white.withValues(alpha: 0.9),
+                  ),
+                ),
+              ),
+              ...items.map((item) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: _NotificationCard(
+                    item: item,
+                    onTap: () => _markSingleAsRead(item),
+                  ),
+                );
+              }),
+            ],
+          );
+        },
       ),
     );
   }
@@ -346,7 +435,9 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
       onTap: () => setState(() => _activeFilter = filterKey),
       borderRadius: BorderRadius.circular(18),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        constraints: const BoxConstraints(minHeight: 44),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        alignment: Alignment.center,
         decoration: BoxDecoration(
           color: isActive
               ? const Color(0xFFFFDD00)
@@ -372,186 +463,156 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
   }
 }
 
-enum _NotificationType { sistem, dosen }
-
-class _NotificationModel {
-  final String id;
-  final String sender;
-  final String time;
-  final String section;
-  final String categoryTag;
-  final String body;
-  final String? timeSchedule;
-  final String? classMode;
-  final String? actionLabel;
-  final String? actionUrl;
-  final String? roomLocation;
-  final String? avatarInitials;
-  final _NotificationType type;
-  bool isUnread;
-
-  _NotificationModel({
-    required this.id,
-    required this.sender,
-    required this.time,
-    required this.section,
-    required this.categoryTag,
-    required this.body,
-    this.timeSchedule,
-    this.classMode,
-    this.actionLabel,
-    this.actionUrl,
-    this.roomLocation,
-    this.avatarInitials,
-    required this.type,
-    required this.isUnread,
-  });
-}
-
 class _NotificationCard extends StatelessWidget {
-  final _NotificationModel item;
+  final NotificationItem item;
+  final VoidCallback onTap;
 
-  const _NotificationCard({required this.item});
+  const _NotificationCard({required this.item, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.22),
+    final isUnread = !item.isRead;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: Colors.white.withValues(alpha: 0.30),
-          width: 1.2,
-        ),
-      ),
-      child: Row(
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: isUnread ? 0.88 : 0.72),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: isUnread
+                  ? const Color(0xFFFFDD00)
+                  : Colors.white.withValues(alpha: 0.45),
+              width: isUnread ? 1.5 : 1.0,
+            ),
+          ),
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Avatar (System icon or Lecturer initials)
-              if (item.avatarInitials != null)
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF475569).withValues(alpha: 0.6),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    item.avatarInitials!,
-                    style: GoogleFonts.inter(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w800,
-                      color: const Color(0xFFFFDD00),
-                    ),
-                  ),
-                )
-              else
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF475569).withValues(alpha: 0.6),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Center(
-                    child: Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      size: 20,
-                      color: Color(0xFFFFDD00),
-                    ),
-                  ),
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0C2030),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-
+                alignment: Alignment.center,
+                child: item.avatarInitials != null
+                    ? Text(
+                        item.avatarInitials!,
+                        style: GoogleFonts.inter(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: const Color(0xFFFFDD00),
+                        ),
+                      )
+                    : const Icon(
+                        Icons.notifications_active_outlined,
+                        size: 20,
+                        color: Color(0xFFFFDD00),
+                      ),
+              ),
               const SizedBox(width: 12),
-
-              // Detail Notifikasi
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Sender, Time, and Unread Dot
                     Row(
                       children: [
-                        Text(
-                          item.sender,
-                          style: GoogleFonts.inter(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: const Color(0xFF0C2030),
+                        Flexible(
+                          child: Text(
+                            item.sender,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.inter(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF0C2030),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          item.time,
+                          item.formattedTime,
                           style: GoogleFonts.inter(
                             fontSize: 11,
-                            fontWeight: FontWeight.w500,
-                            color: const Color(0xFF1E3A5F)
-                                .withValues(alpha: 0.75),
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFF334155),
                           ),
                         ),
-                        if (item.isUnread) ...[
+                        if (isUnread) ...[
                           const SizedBox(width: 6),
                           Container(
-                            width: 6,
-                            height: 6,
+                            width: 7,
+                            height: 7,
                             decoration: const BoxDecoration(
-                              color: Color(0xFFFFDD00),
+                              color: Color(0xFF0066CC),
                               shape: BoxShape.circle,
                             ),
                           ),
                         ],
                       ],
                     ),
-
-                    const SizedBox(height: 2),
-
-                    // Category Tag
+                    const SizedBox(height: 3),
                     Text(
                       item.categoryTag,
                       style: GoogleFonts.inter(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
-                        color: const Color(0xFFFFDD00),
-                        letterSpacing: 0.4,
+                        color: const Color(0xFF0055A5),
+                        letterSpacing: 0.3,
                       ),
                     ),
-
-                    const SizedBox(height: 6),
-
-                    // Body Message
+                    if (item.title.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        item.title,
+                        style: GoogleFonts.inter(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF0C2030),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
                     Text(
                       item.body,
                       style: GoogleFonts.inter(
                         fontSize: 12.5,
-                        color: const Color(0xFF0C2030),
-                        height: 1.35,
+                        color: const Color(0xFF1E293B),
+                        height: 1.38,
                       ),
                     ),
-
-                    // Opsional Tag Waktu & Mode Kelas
                     if (item.timeSchedule != null) ...[
                       const SizedBox(height: 8),
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Icon(
-                            Icons.alarm_rounded,
-                            size: 14,
-                            color: const Color(0xFFFFDD00),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.alarm_rounded,
+                                size: 14,
+                                color: Color(0xFF0055A5),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                item.timeSchedule!,
+                                style: GoogleFonts.inter(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF0C2030),
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 4),
-                          Text(
-                            item.timeSchedule!,
-                            style: GoogleFonts.inter(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: const Color(0xFF0C2030),
-                            ),
-                          ),
-                          if (item.classMode != null) ...[
-                            const SizedBox(width: 8),
+                          if (item.classMode != null)
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 8,
@@ -574,12 +635,9 @@ class _NotificationCard extends StatelessWidget {
                                 ),
                               ),
                             ),
-                          ],
                         ],
                       ),
                     ],
-
-                    // Opsional Lokasi Ruangan
                     if (item.roomLocation != null) ...[
                       const SizedBox(height: 4),
                       Row(
@@ -587,22 +645,22 @@ class _NotificationCard extends StatelessWidget {
                           const Icon(
                             Icons.location_on_rounded,
                             size: 13,
-                            color: Color(0xFFFFDD00),
+                            color: Color(0xFF0055A5),
                           ),
                           const SizedBox(width: 4),
-                          Text(
-                            item.roomLocation!,
-                            style: GoogleFonts.inter(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                              color: const Color(0xFF1E3A5F),
+                          Expanded(
+                            child: Text(
+                              item.roomLocation!,
+                              style: GoogleFonts.inter(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: const Color(0xFF1E3A5F),
+                              ),
                             ),
                           ),
                         ],
                       ),
                     ],
-
-                    // Opsional Action Button (contoh Google Meet)
                     if (item.actionLabel != null && item.actionUrl != null) ...[
                       const SizedBox(height: 10),
                       Container(
@@ -611,13 +669,8 @@ class _NotificationCard extends StatelessWidget {
                           vertical: 8,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF1E293B)
-                              .withValues(alpha: 0.55),
+                          color: const Color(0xFF0C2030),
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.2),
-                            width: 1,
-                          ),
                         ),
                         child: Row(
                           children: [
@@ -663,6 +716,8 @@ class _NotificationCard extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
     );
   }
 }

@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../services/prefs_cache.dart';
 
 import '../../services/api_service.dart';
+import '../../services/notification_service.dart';
 import '../auth/login_screen.dart';
 import '../akademik/jadwal_presensi_screen.dart';
 import '../notifikasi/notifikasi_screen.dart';
@@ -49,6 +50,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     _fetchUserData();
+    NotificationService.startForegroundPolling();
+  }
+
+  @override
+  void dispose() {
+    NotificationService.stopForegroundPolling();
+    super.dispose();
   }
 
   Future<void> _fetchUserData() async {
@@ -80,6 +88,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
       // 2. Ambil jadwal kelas real
       final schedules = await ApiService.getMySchedules();
+      NotificationService.scheduleTodayClassReminders(schedules);
+      NotificationService.syncFromBackend(showLocalAlerts: true);
       final todayName = _getTodayDayName();
       final todayClasses = schedules.where((s) {
         final hari = (s['hari'] ?? '').toString().toUpperCase();
@@ -191,6 +201,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
 
     if (confirm == true) {
+      NotificationService.stopForegroundPolling();
+      NotificationService.unreadCountNotifier.value = 0;
       await ApiService.clearToken();
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
@@ -225,8 +237,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _openScanQR() {
-    Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => const ScanQrScreen()));
+    final sched = _todaySchedules.isNotEmpty ? _todaySchedules.first : null;
+    final details = sched != null
+        ? '${sched['ruangan'] ?? 'Ruang Kelas'} • ${sched['dosen'] ?? 'Dosen'} • ${sched['jamMulai'] ?? ''}-${sched['jamSelesai'] ?? ''}'
+        : 'Pindai QR dari layar dosen';
+
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ScanQrScreen(
+          mataKuliah: sched?['namaKelas']?.toString() ?? 'Presensi QR Kelas',
+          jadwalRuang: details,
+          kelasId: sched?['kelasId']?.toString(),
+        ),
+      ),
+    );
   }
 
   void _openAbsensi() {
@@ -480,18 +504,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
             letterSpacing: 1.2,
           ),
         ),
-        IconButton(
-          icon: const Icon(
-            Icons.notifications_rounded,
-            color: Colors.white,
-            size: 28,
-          ),
-          onPressed: () {
-            Navigator.of(
-              context,
-            ).push(MaterialPageRoute(builder: (_) => const NotifikasiScreen()));
+        ValueListenableBuilder<int>(
+          valueListenable: NotificationService.unreadCountNotifier,
+          builder: (context, unreadCount, _) {
+            return IconButton(
+              icon: Badge(
+                isLabelVisible: unreadCount > 0,
+                label: Text(
+                  unreadCount > 99 ? '99+' : '$unreadCount',
+                  style: GoogleFonts.inter(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF0C2030),
+                  ),
+                ),
+                backgroundColor: const Color(0xFFFFDD00),
+                child: const Icon(
+                  Icons.notifications_rounded,
+                  color: Colors.white,
+                  size: 28,
+                ),
+              ),
+              onPressed: () async {
+                await Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const NotifikasiScreen()),
+                );
+                NotificationService.syncFromBackend(showLocalAlerts: false);
+              },
+              tooltip: 'Notifikasi',
+            );
           },
-          tooltip: 'Notifikasi',
         ),
       ],
     );

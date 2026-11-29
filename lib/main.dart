@@ -4,11 +4,15 @@ import 'package:google_fonts/google_fonts.dart';
 import 'screens/auth/cover_screen.dart';
 import 'screens/dashboard/dashboard_screen.dart';
 import 'services/api_service.dart';
+import 'services/notification_service.dart';
 import 'services/prefs_cache.dart';
+
+final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await PrefsCache.init();
+  await NotificationService.init(navigatorKey: rootNavigatorKey);
   runApp(const SamaMobileApp());
 }
 
@@ -18,6 +22,7 @@ class SamaMobileApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: rootNavigatorKey,
       title: 'SATPAMO Presensi',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
