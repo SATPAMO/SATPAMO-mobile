@@ -169,11 +169,96 @@ class ApiService {
     };
   }
 
+  /// Minta tautan aktivasi dikirim ke Gmail mahasiswa terdaftar berdasarkan NIM
+  static Future<Map<String, dynamic>> requestActivation({
+    required String nim,
+    String? email,
+  }) async {
+    Object? lastError;
+    for (final candidate in candidateUrls()) {
+      try {
+        final uri = Uri.parse('$candidate/api/auth/request-activation');
+        final payload = <String, dynamic>{
+          'nim': nim.trim(),
+          if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+        };
+        final response = await http
+            .post(
+              uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode(payload),
+            )
+            .timeout(const Duration(seconds: 10));
+
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        if (response.statusCode == 200 && data['success'] == true) {
+          baseUrl = candidate;
+          return data;
+        }
+        return {
+          'success': false,
+          'message': data['message'] ?? 'Gagal mengirim tautan aktivasi.',
+        };
+      } catch (e) {
+        lastError = e;
+        debugPrint('[ApiService] Gagal request-activation via $candidate: $e');
+      }
+    }
+    return {
+      'success': false,
+      'message': 'Tidak dapat terhubung ke server: $lastError',
+    };
+  }
+
+  /// Validasi token aktivasi dari tautan email
+  static Future<Map<String, dynamic>> verifyActivationToken(String token) async {
+    try {
+      final uri = Uri.parse('$baseUrl/api/auth/verify-activation-token');
+      final response = await http
+          .post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'token': token}),
+          )
+          .timeout(const Duration(seconds: 10));
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (e) {
+      debugPrint('[ApiService] verifyActivationToken error: $e');
+      return {'success': false, 'message': 'Gagal memverifikasi token: $e'};
+    }
+  }
+
+  /// Selesaikan aktivasi akun mahasiswa menggunakan token email dan password baru
+  static Future<Map<String, dynamic>> activateWithToken({
+    required String token,
+    required String password,
+  }) async {
+    try {
+      final uri = Uri.parse('$baseUrl/api/auth/activate');
+      final response = await http
+          .post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'token': token, 'password': password}),
+          )
+          .timeout(const Duration(seconds: 10));
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200 && data['success'] == true) {
+        final loginToken = data['data']?['token'] as String?;
+        if (loginToken != null) await saveToken(loginToken);
+      }
+      return data;
+    } catch (e) {
+      debugPrint('[ApiService] activateWithToken error: $e');
+      return {'success': false, 'message': 'Gagal mengaktifkan akun: $e'};
+    }
+  }
+
   /// Aktivasi akun mahasiswa baru dengan verifikasi NIM & Nama di database master
   static Future<Map<String, dynamic>> activateMahasiswa({
     required String nim,
     required String name,
-    String? email,
+    required String email,
     required String password,
   }) async {
     Object? lastError;
@@ -183,7 +268,7 @@ class ApiService {
         final payload = <String, dynamic>{
           'nim': nim.trim(),
           'name': name.trim(),
-          if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+          'email': email.trim(),
           'password': password,
         };
         final response = await http
@@ -211,6 +296,46 @@ class ApiService {
       } catch (e) {
         lastError = e;
         debugPrint('[ApiService] Gagal aktivasi via $candidate: $e');
+      }
+    }
+    return {
+      'success': false,
+      'message': 'Tidak dapat terhubung ke server: $lastError',
+    };
+  }
+
+  /// Langkah 1 aktivasi: pastikan NIM terdaftar di database akademik.
+  /// Respons sukses berisi nama ter-mask untuk konfirmasi mahasiswa.
+  static Future<Map<String, dynamic>> checkNim(String nim) async {
+    Object? lastError;
+    for (final candidate in candidateUrls()) {
+      try {
+        final uri = Uri.parse('$candidate/api/auth/check-nim');
+        final response = await http
+            .post(
+              uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({'nim': nim.trim()}),
+            )
+            .timeout(const Duration(seconds: 10));
+
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        if (response.statusCode == 200) {
+          baseUrl = candidate;
+          return {
+            'success': true,
+            'message': data['message'] ?? 'NIM ditemukan.',
+            'data': data['data'],
+          };
+        }
+        return {
+          'success': false,
+          'message': data['message'] ?? 'NIM tidak dapat diverifikasi.',
+          'code': data['code'],
+        };
+      } catch (e) {
+        lastError = e;
+        debugPrint('[ApiService] Gagal cek NIM via $candidate: $e');
       }
     }
     return {
