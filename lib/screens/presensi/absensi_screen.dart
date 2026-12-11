@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -18,7 +19,8 @@ class AbsensiScreen extends StatefulWidget {
   State<AbsensiScreen> createState() => _AbsensiScreenState();
 }
 
-class _AbsensiScreenState extends State<AbsensiScreen> {
+class _AbsensiScreenState extends State<AbsensiScreen>
+    with WidgetsBindingObserver {
   bool _isLoading = true;
   List<Map<String, dynamic>> _schedules = [];
   List<Map<String, dynamic>> _attendances = [];
@@ -35,10 +37,35 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
   Map<String, dynamic>? _activeSessionData;
   bool _isCheckingSession = false;
 
+  Timer? _sessionPollTimer;
+  bool _sessionPollInFlight = false;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _fetchRealData();
+    // Sesi bisa dibuka dosen kapan saja. Cek berkala agar tombol absen
+    // muncul tanpa mahasiswa harus keluar-masuk layar.
+    _sessionPollTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (!mounted || _isLoading) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      _refreshSessionStatus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _sessionPollTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_isLoading) {
+      _refreshSessionStatus();
+    }
   }
 
   Future<void> _fetchRealData() async {
@@ -74,7 +101,7 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
           _isLoading = false;
         });
         _calculateStatsForCourse(selected);
-        await _checkSessionForCourse(selected);
+        await _refreshSessionStatus();
       }
     } catch (e) {
       debugPrint('[AbsensiScreen] Error: $e');
@@ -135,8 +162,68 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
     });
   }
 
-  Future<void> _checkSessionForCourse(String courseName) async {
-    setState(() => _isCheckingSession = true);
+  /// Cari satu sesi yang sedang dibuka di antara kelas yang diikuti mahasiswa.
+  /// Dipakai agar sesi aktif tetap terdeteksi walau mata kuliah yang sedang
+  /// dipilih di layar bukan kelas yang dibuka dosen.
+  Future<MapEntry<String, Map<String, dynamic>>?> _findOpenSession() async {
+    final checked = <String>{};
+    for (final item in _enrolledClasses) {
+      final kelasId = (item['kelasId'] ?? item['id'])?.toString();
+      if (kelasId == null || kelasId.isEmpty || !checked.add(kelasId)) continue;
+
+      final session = await ApiService.getActiveGeofenceSession(kelasId: kelasId);
+      if (session != null &&
+          session['kelasId']?.toString() == kelasId &&
+          session['sessionOpen'] == true) {
+        return MapEntry(kelasId, session);
+      }
+    }
+    return null;
+  }
+
+  String _courseNameForKelas(String kelasId) {
+    final match = _enrolledClasses.firstWhere(
+      (item) => ((item['kelasId'] ?? item['id'])?.toString() ?? '') == kelasId,
+      orElse: () => <String, dynamic>{},
+    );
+    return (match['namaKelas'] ?? match['nama'] ?? _selectedCourse).toString();
+  }
+
+  /// Sinkronkan status sesi tanpa mengganggu UI (polling / app resume).
+  Future<void> _refreshSessionStatus() async {
+    if (_sessionPollInFlight || _selectedCourse.isEmpty) return;
+    _sessionPollInFlight = true;
+    try {
+      if (_isSessionActive) {
+        // Sesi yang sedang tampil hanya perlu dicek untuk mendeteksi penutupan.
+        await _checkSessionForCourse(_selectedCourse, silent: true);
+        return;
+      }
+
+      final active = await _findOpenSession();
+      if (!mounted) return;
+
+      if (active != null) {
+        final courseName = _courseNameForKelas(active.key);
+        setState(() {
+          _selectedCourse = courseName;
+          _isSessionActive = true;
+          _activeSessionData = active.value;
+          _isCheckingSession = false;
+        });
+        _calculateStatsForCourse(courseName);
+      } else {
+        await _checkSessionForCourse(_selectedCourse, silent: true);
+      }
+    } catch (e) {
+      debugPrint('[AbsensiScreen] Refresh session error: $e');
+    } finally {
+      _sessionPollInFlight = false;
+    }
+  }
+
+  Future<void> _checkSessionForCourse(String courseName, {bool silent = false}) async {
+    if (!silent) setState(() => _isCheckingSession = true);
     try {
       final enrolledClass = _enrolledClasses.firstWhere(
         (item) => (item['namaKelas'] ?? item['nama'] ?? '').toString().toLowerCase() ==
