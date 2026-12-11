@@ -144,11 +144,12 @@ class ApiService {
           debugPrint('[ApiService] Login mahasiswa berhasil via $candidate');
           return {'success': true, 'data': data['data']};
         } else {
-          // Return error dari server
+          final String? errorCode = data['code'] as String?;
           final message = data['message'];
           final validationMsg = data['errors'] as List?;
           return {
             'success': false,
+            'code': errorCode,
             'message':
                 message ??
                 (validationMsg is List && validationMsg.isNotEmpty
@@ -296,6 +297,43 @@ class ApiService {
       } catch (e) {
         lastError = e;
         debugPrint('[ApiService] Gagal aktivasi via $candidate: $e');
+      }
+    }
+    return {
+      'success': false,
+      'message': 'Tidak dapat terhubung ke server: $lastError',
+    };
+  }
+
+  /// Kirim ulang tautan verifikasi untuk akun yang sudah aktivasi.
+  static Future<Map<String, dynamic>> resendVerification({
+    required String nim,
+    required String password,
+  }) async {
+    Object? lastError;
+    for (final candidate in candidateUrls()) {
+      try {
+        final uri = Uri.parse('$candidate/api/auth/resend-verification');
+        final response = await http
+            .post(
+              uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({'nim': nim.trim(), 'password': password}),
+            )
+            .timeout(const Duration(seconds: 10));
+
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        if (response.statusCode == 200 && data['success'] == true) {
+          baseUrl = candidate;
+          return data;
+        }
+        return {
+          'success': false,
+          'message': data['message'] ?? 'Tautan verifikasi gagal dikirim.',
+        };
+      } catch (e) {
+        lastError = e;
+        debugPrint('[ApiService] Gagal kirim ulang verifikasi via $candidate: $e');
       }
     }
     return {
@@ -622,6 +660,7 @@ class ApiService {
     double? altitude,
     double? speed,
     String? deviceTimestamp,
+    Map<String, dynamic>? deviceFlags,
     String? notes,
   }) async {
     final uri = Uri.parse('$baseUrl/api/attendance/check-in');
@@ -642,12 +681,16 @@ class ApiService {
       if (accuracy != null) payload['accuracy'] = accuracy;
       if (altitude != null) payload['altitude'] = altitude;
       if (speed != null) payload['speed'] = speed;
+      if (deviceFlags != null && deviceFlags.isNotEmpty) {
+        payload['deviceFlags'] = deviceFlags;
+      }
       if (notes != null && notes.isNotEmpty) payload['notes'] = notes;
 
       final body = jsonEncode(payload);
 
+      if (_authToken == null) await loadToken();
       final response = await http
-          .post(uri, headers: {'Content-Type': 'application/json'}, body: body)
+          .post(uri, headers: _defaultHeaders, body: body)
           .timeout(const Duration(seconds: 30));
 
       final data = jsonDecode(response.body);
@@ -671,6 +714,10 @@ class ApiService {
     String? kelasId,
     double? latitude,
     double? longitude,
+    bool isMocked = false,
+    double? accuracy,
+    String? deviceTimestamp,
+    Map<String, dynamic>? deviceFlags,
     String? notes,
   }) async {
     if (_authToken == null) await loadToken();
@@ -678,6 +725,8 @@ class ApiService {
     try {
       final payload = <String, dynamic>{
         'mahasiswaId': mahasiswaId,
+        'isMocked': isMocked,
+        'deviceTimestamp': deviceTimestamp ?? DateTime.now().toIso8601String(),
       };
       if (qrCode != null && qrCode.trim().isNotEmpty) {
         payload['qrCode'] = qrCode.trim();
@@ -691,6 +740,10 @@ class ApiService {
       if (latitude != null && longitude != null) {
         payload['latitude'] = latitude;
         payload['longitude'] = longitude;
+      }
+      if (accuracy != null) payload['accuracy'] = accuracy;
+      if (deviceFlags != null && deviceFlags.isNotEmpty) {
+        payload['deviceFlags'] = deviceFlags;
       }
       if (notes != null && notes.isNotEmpty) {
         payload['notes'] = notes;

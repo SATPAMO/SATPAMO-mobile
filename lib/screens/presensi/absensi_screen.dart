@@ -22,8 +22,9 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
   bool _isLoading = true;
   List<Map<String, dynamic>> _schedules = [];
   List<Map<String, dynamic>> _attendances = [];
+  List<Map<String, dynamic>> _enrolledClasses = [];
   List<String> _courseNames = [];
-  String _selectedCourse = 'Pemrograman Mobile';
+  String _selectedCourse = '';
 
   int _hadir = 0;
   int _izin = 0;
@@ -44,22 +45,14 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
     try {
       final schedules = await ApiService.getMySchedules();
       final attendances = await ApiService.getMyAttendances();
+      final enrolledClasses = await ApiService.getMyKrs();
 
-      final Set<String> courses = {};
-      for (final s in schedules) {
-        final name = s['namaKelas']?.toString() ?? '';
-        if (name.isNotEmpty) courses.add(name);
-      }
-      for (final a in attendances) {
-        final name = a['namaKelas']?.toString() ??
-            a['kelas']?['nama']?.toString() ??
-            a['kelas']?['namaKelas']?.toString() ??
-            '';
-        if (name.isNotEmpty) courses.add(name);
-      }
-
-      final courseList = courses.toList();
-      String selected = courseList.isNotEmpty ? courseList.first : 'Pemrograman Mobile';
+      final courseList = enrolledClasses
+          .map((item) => (item['namaKelas'] ?? item['nama'] ?? '').toString())
+          .where((name) => name.isNotEmpty)
+          .toSet()
+          .toList();
+      String selected = courseList.isNotEmpty ? courseList.first : '';
 
       // Cek apakah ada jadwal hari ini
       final todayDay = _getTodayDayName();
@@ -75,7 +68,8 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
         setState(() {
           _schedules = schedules;
           _attendances = attendances;
-          _courseNames = courseList.isNotEmpty ? courseList : ['Pemrograman Mobile'];
+          _enrolledClasses = enrolledClasses;
+          _courseNames = courseList;
           _selectedCourse = selected;
           _isLoading = false;
         });
@@ -144,17 +138,29 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
   Future<void> _checkSessionForCourse(String courseName) async {
     setState(() => _isCheckingSession = true);
     try {
-      final sched = _schedules.firstWhere(
-        (s) => (s['namaKelas'] ?? '').toString().toLowerCase() == courseName.toLowerCase(),
+      final enrolledClass = _enrolledClasses.firstWhere(
+        (item) => (item['namaKelas'] ?? item['nama'] ?? '').toString().toLowerCase() ==
+            courseName.toLowerCase(),
         orElse: () => <String, dynamic>{},
       );
-      final kelasId = sched['kelasId']?.toString();
-      final session = await ApiService.getActiveGeofenceSession(kelasId: kelasId);
+      final kelasId = (enrolledClass['kelasId'] ?? enrolledClass['id'])?.toString();
+      if (enrolledClass.isEmpty || kelasId == null || kelasId.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _isSessionActive = false;
+            _activeSessionData = null;
+            _isCheckingSession = false;
+          });
+        }
+        return;
+      }
 
+      final session = await ApiService.getActiveGeofenceSession(kelasId: kelasId);
       if (mounted) {
         setState(() {
-          // Sesi dibuka jika data sesi ada (baik dalam mode Geofence aktif maupun Bebas Lokasi)
-          _isSessionActive = session != null;
+          _isSessionActive = session != null &&
+              session['kelasId']?.toString() == kelasId &&
+              session['sessionOpen'] == true;
           _activeSessionData = session;
           _isCheckingSession = false;
         });
@@ -255,7 +261,24 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
     );
   }
 
+  void _showEnrollmentRequired() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Anda belum terdaftar pada mata kuliah untuk presensi.')),
+    );
+  }
+
   void _openCheckIn() {
+    final enrolledClass = _enrolledClasses.firstWhere(
+      (item) => (item['namaKelas'] ?? item['nama'] ?? '').toString().toLowerCase() ==
+          _selectedCourse.toLowerCase(),
+      orElse: () => <String, dynamic>{},
+    );
+    final kelasId = (enrolledClass['kelasId'] ?? enrolledClass['id'])?.toString();
+    if (enrolledClass.isEmpty || kelasId == null || kelasId.isEmpty) {
+      _showEnrollmentRequired();
+      return;
+    }
+
     final sched = _schedules.firstWhere(
       (s) => (s['namaKelas'] ?? '').toString().toLowerCase() == _selectedCourse.toLowerCase(),
       orElse: () => <String, dynamic>{},
@@ -266,7 +289,6 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
         : (_activeSessionData?['ruangan'] != null ? 'Ruang ${_activeSessionData!['ruangan']}' : 'Ruang Perkuliahan');
 
     final isGeofenceEnabled = _activeSessionData?['isActive'] != false;
-    final kelasId = sched['kelasId']?.toString() ?? _activeSessionData?['kelasId']?.toString();
 
     final targetLat = _activeSessionData?['latitude'] != null
         ? double.tryParse(_activeSessionData!['latitude'].toString())
@@ -294,6 +316,17 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
   }
 
   void _openScanQR() {
+    final enrolledClass = _enrolledClasses.firstWhere(
+      (item) => (item['namaKelas'] ?? item['nama'] ?? '').toString().toLowerCase() ==
+          _selectedCourse.toLowerCase(),
+      orElse: () => <String, dynamic>{},
+    );
+    final kelasId = (enrolledClass['kelasId'] ?? enrolledClass['id'])?.toString();
+    if (enrolledClass.isEmpty || kelasId == null || kelasId.isEmpty) {
+      _showEnrollmentRequired();
+      return;
+    }
+
     final sched = _schedules.firstWhere(
       (s) => (s['namaKelas'] ?? '').toString().toLowerCase() == _selectedCourse.toLowerCase(),
       orElse: () => <String, dynamic>{},
@@ -304,8 +337,6 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
         : (_activeSessionData?['ruangan'] != null
             ? 'Ruang ${_activeSessionData!['ruangan']}'
             : 'Ruang Perkuliahan');
-
-    final kelasId = sched['kelasId']?.toString() ?? _activeSessionData?['kelasId']?.toString();
 
     Navigator.of(context)
         .push(
@@ -520,6 +551,19 @@ class _AbsensiScreenState extends State<AbsensiScreen> {
                         child: Padding(
                           padding: EdgeInsets.all(24.0),
                           child: CircularProgressIndicator(color: Colors.white),
+                        ),
+                      )
+                    else if (_courseNames.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 24),
+                        child: Text(
+                          'Belum terdaftar pada mata kuliah. Hubungi dosen atau admin untuk didaftarkan.',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.inter(
+                            color: const Color(0xFF64748B),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       )
                     else ...[

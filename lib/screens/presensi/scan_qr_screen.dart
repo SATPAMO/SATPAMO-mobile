@@ -9,6 +9,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../services/api_service.dart';
+import '../../services/device_integrity.dart';
 import '../../services/notification_service.dart';
 import '../../services/prefs_cache.dart';
 import '../../widgets/custom_popups.dart';
@@ -90,8 +91,7 @@ class _ScanQrScreenState extends State<ScanQrScreen>
     } on MissingPluginException {
       if (mounted) {
         setState(() {
-          _cameraErrorMessage =
-              'Plugin kamera belum terpasang di APK. Silakan rebuild/install ulang aplikasi.';
+          _cameraErrorMessage = 'Plugin kamera belum terpasang di APK. Silakan rebuild/install ulang aplikasi.';
         });
       }
     } catch (e) {
@@ -174,10 +174,7 @@ class _ScanQrScreenState extends State<ScanQrScreen>
     final cleanPin = pin?.trim();
     if ((cleanQr == null || cleanQr.isEmpty) &&
         (cleanPin == null || cleanPin.isEmpty)) {
-      CustomPopups.showError(
-        context,
-        'Kode QR atau PIN tidak boleh kosong.',
-      );
+      CustomPopups.showError(context, 'Kode QR atau PIN tidak boleh kosong.');
       return;
     }
 
@@ -212,10 +209,7 @@ class _ScanQrScreenState extends State<ScanQrScreen>
           }
         }
       } catch (_) {
-        CustomPopups.showError(
-          context,
-          'Format kode QR tidak dapat dibaca.',
-        );
+        CustomPopups.showError(context, 'Format kode QR tidak dapat dibaca.');
         return;
       }
     }
@@ -236,10 +230,18 @@ class _ScanQrScreenState extends State<ScanQrScreen>
       }
 
       final pos = await _ensureCurrentPosition();
-      if (_isMockLocation || (pos != null && (pos.isMocked || pos.accuracy == 0.0))) {
+      if (_isMockLocation ||
+          (pos != null && (pos.isMocked || pos.accuracy == 0.0))) {
         throw Exception(
           'Terdeteksi Fake GPS / lokasi tiruan. Matikan Fake GPS terlebih dahulu.',
         );
+      }
+
+      final deviceFlags = await DeviceIntegrity.collect();
+      if (!mounted) return;
+      final deviceRejection = DeviceIntegrity.rejectionReason(deviceFlags);
+      if (deviceRejection != null) {
+        throw Exception(deviceRejection);
       }
 
       final result = await ApiService.submitQrCheckIn(
@@ -249,6 +251,10 @@ class _ScanQrScreenState extends State<ScanQrScreen>
         kelasId: resolvedKelasId,
         latitude: pos?.latitude,
         longitude: pos?.longitude,
+        isMocked: pos?.isMocked ?? false,
+        accuracy: pos?.accuracy,
+        deviceTimestamp: pos?.timestamp.toIso8601String(),
+        deviceFlags: deviceFlags,
       );
 
       if (!mounted) return;
@@ -479,8 +485,8 @@ class _ScanQrScreenState extends State<ScanQrScreen>
                                     _isProcessing
                                         ? 'Memproses...'
                                         : (_cameraErrorMessage == null
-                                            ? 'Kamera siap'
-                                            : 'Kamera terkendala'),
+                                              ? 'Kamera siap'
+                                              : 'Kamera terkendala'),
                                     style: GoogleFonts.inter(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,
@@ -553,7 +559,9 @@ class _ScanQrScreenState extends State<ScanQrScreen>
                             Material(
                               color: Colors.transparent,
                               child: InkWell(
-                                onTap: _isProcessing ? null : _showManualQrDialog,
+                                onTap: _isProcessing
+                                    ? null
+                                    : _showManualQrDialog,
                                 borderRadius: BorderRadius.circular(14),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(
@@ -745,8 +753,7 @@ class _ScanQrScreenState extends State<ScanQrScreen>
           ),
           errorBuilder: (context, error) {
             final msg = switch (error.errorCode) {
-              MobileScannerErrorCode.permissionDenied =>
-                'Izin kamera ditolak. Aktifkan izin kamera di Pengaturan HP Anda.',
+              MobileScannerErrorCode.permissionDenied => 'Izin kamera ditolak. Aktifkan izin kamera di Pengaturan HP Anda.',
               MobileScannerErrorCode.unsupported =>
                 'Perangkat ini tidak mendukung pemindai QR.',
               _ => 'Gagal membuka kamera (${error.errorCode.name}).',
@@ -1061,10 +1068,7 @@ class _ManualQrDialogState extends State<_ManualQrDialog> {
             style: GoogleFonts.inter(color: Colors.white),
             decoration: InputDecoration(
               hintText: 'Contoh: 15710 atau token QR',
-              hintStyle: GoogleFonts.inter(
-                color: Colors.white38,
-                fontSize: 13,
-              ),
+              hintStyle: GoogleFonts.inter(color: Colors.white38, fontSize: 13),
               filled: true,
               fillColor: Colors.white.withValues(alpha: 0.1),
               border: OutlineInputBorder(
@@ -1084,10 +1088,7 @@ class _ManualQrDialogState extends State<_ManualQrDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: Text(
-            'Batal',
-            style: GoogleFonts.inter(color: Colors.white60),
-          ),
+          child: Text('Batal', style: GoogleFonts.inter(color: Colors.white60)),
         ),
         ElevatedButton(
           style: ElevatedButton.styleFrom(
@@ -1142,7 +1143,9 @@ class _PinInputSheetState extends State<_PinInputSheet> {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
       child: Container(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
         decoration: const BoxDecoration(

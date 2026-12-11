@@ -21,7 +21,7 @@ class AktivasiScreen extends StatefulWidget {
 }
 
 class _AktivasiScreenState extends State<AktivasiScreen> {
-  /// 0 = verifikasi NIM, 1 = konfirmasi & buat password
+  /// 0 = verifikasi NIM, 1 = konfirmasi & buat password, 2 = menunggu verifikasi email
   int _step = 0;
 
   final _nimController = TextEditingController();
@@ -29,6 +29,10 @@ class _AktivasiScreenState extends State<AktivasiScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
+
+  /// Email tujuan tautan verifikasi setelah aktivasi berhasil.
+  String _pendingEmail = '';
+  String _emailVerification = '';
 
   final _nimFocus = FocusNode();
   final _nameFocus = FocusNode();
@@ -144,6 +148,15 @@ class _AktivasiScreenState extends State<AktivasiScreen> {
       if (!mounted) return;
 
       if (res['success'] == true) {
+        // Jangan arahkan ke login: akun belum bisa dipakai sebelum email
+        // diverifikasi lewat tautan yang baru dikirim.
+        final data = res['data'] as Map<String, dynamic>? ?? {};
+        final mhs = data['mahasiswa'] as Map<String, dynamic>? ?? {};
+        setState(() {
+          _pendingEmail = (mhs['email'] ?? email).toString();
+          _emailVerification = (data['emailVerification'] ?? '').toString();
+          _step = 2;
+        });
         showDialog(
           context: context,
           barrierDismissible: false,
@@ -155,13 +168,13 @@ class _AktivasiScreenState extends State<AktivasiScreen> {
             title: Row(
               children: [
                 const Icon(
-                  Icons.check_circle,
-                  color: Color(0xFF059669),
+                  Icons.mark_email_unread_outlined,
+                  color: Color(0xFF1D6AE5),
                   size: 24,
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  'Aktivasi Berhasil!',
+                  'Cek Email Anda',
                   style: GoogleFonts.inter(
                     color: Colors.white,
                     fontWeight: FontWeight.bold,
@@ -171,8 +184,9 @@ class _AktivasiScreenState extends State<AktivasiScreen> {
               ],
             ),
             content: Text(
-              'Akun Anda sudah aktif. Silakan login memakai NIM atau email beserta password Anda. '
-              'Cek kotak masuk email untuk verifikasi kepemilikan.',
+              (res['message'] ??
+                      'Aktivasi berhasil. Buka tautan verifikasi yang kami kirim ke email Anda, lalu login.')
+                  .toString(),
               style: GoogleFonts.inter(color: Colors.white70, fontSize: 13),
             ),
             actions: [
@@ -183,12 +197,9 @@ class _AktivasiScreenState extends State<AktivasiScreen> {
                     borderRadius: BorderRadius.circular(8),
                   ),
                 ),
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  Navigator.of(context).pop(); // Kembali ke halaman Login
-                },
+                onPressed: () => Navigator.of(ctx).pop(),
                 child: Text(
-                  'Ke Halaman Login',
+                  'Mengerti',
                   style: GoogleFonts.inter(
                     color: Colors.white,
                     fontWeight: FontWeight.bold,
@@ -202,6 +213,43 @@ class _AktivasiScreenState extends State<AktivasiScreen> {
         CustomPopups.showError(
           context,
           res['message'] ?? 'Aktivasi akun gagal.',
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      CustomPopups.showError(context, 'Terjadi kesalahan: $e');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _handleResendVerification() async {
+    if (_pendingEmail.isEmpty) {
+      CustomPopups.showError(context, 'Email akun tidak ditemukan. Silakan coba aktivasi lagi.');
+      return;
+    }
+
+    setState(() => _isLoading = true);
+    try {
+      final result = await ApiService.resendVerification(
+        nim: _nimController.text.trim(),
+        password: _passwordController.text.trim(),
+      );
+      if (!mounted) return;
+
+      if (result['success'] == true) {
+        final data = result['data'] as Map<String, dynamic>? ?? {};
+        setState(() {
+          _emailVerification = (data['emailVerification'] ?? _emailVerification).toString();
+        });
+        CustomPopups.showSuccess(
+          context,
+          result['message'] ?? 'Tautan verifikasi berhasil dikirim ulang.',
+        );
+      } else {
+        CustomPopups.showError(
+          context,
+          result['message'] ?? 'Tautan verifikasi gagal dikirim.',
         );
       }
     } catch (e) {
@@ -309,7 +357,9 @@ class _AktivasiScreenState extends State<AktivasiScreen> {
                                     duration: const Duration(milliseconds: 220),
                                     child: _step == 0
                                         ? _buildStepOne()
-                                        : _buildStepTwo(),
+                                        : _step == 1
+                                        ? _buildStepTwo()
+                                        : _buildStepThree(),
                                   ),
                                 ],
                               ),
@@ -346,7 +396,7 @@ class _AktivasiScreenState extends State<AktivasiScreen> {
         _GlassInput(
           controller: _nimController,
           focusNode: _nimFocus,
-          hintText: 'Contoh: 253140701111002',
+          hintText: 'Contoh: 25314070*******',
           keyboardType: TextInputType.text,
           onSubmitted: (_) => _handleCheckNim(),
         ),
@@ -524,6 +574,110 @@ class _AktivasiScreenState extends State<AktivasiScreen> {
       ],
     );
   }
+
+  // ── Langkah 3: menunggu verifikasi email ──────────────────────────────────
+  Widget _buildStepThree() {
+    const accent = Color(0xFF1D6AE5);
+    final isDevMode = _emailVerification == 'dev-mode';
+
+    return Column(
+      key: const ValueKey('step-verify'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _InfoNotice(
+          text:
+              'Akun Anda sudah dibuat, tetapi belum bisa dipakai login. '
+              'Klik tautan verifikasi yang kami kirim ke email terdaftar, '
+              'baru setelah itu Anda dapat masuk.',
+        ),
+        const SizedBox(height: 18),
+
+        _FieldLabel(text: 'Email tujuan'),
+        const SizedBox(height: 5),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
+          ),
+          child: Text(
+            _pendingEmail.isEmpty ? '-' : _pendingEmail,
+            style: GoogleFonts.inter(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Tautan berlaku 24 jam. Periksa juga folder spam.',
+          style: GoogleFonts.inter(
+            fontSize: 11,
+            color: Colors.white.withValues(alpha: 0.6),
+            height: 1.3,
+          ),
+        ),
+
+        if (isDevMode) ...[
+          const SizedBox(height: 14),
+          _InfoNotice(
+            text:
+                'SMTP di server belum dikonfigurasi, jadi email verifikasi '
+                'tidak terkirim. Hubungi admin agar pengiriman email aktif.',
+          ),
+        ],
+
+        const SizedBox(height: 24),
+
+        SizedBox(
+          height: 50,
+          child: ElevatedButton(
+            onPressed: _isLoading ? null : _handleResendVerification,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: accent,
+              foregroundColor: Colors.white,
+              disabledBackgroundColor: accent.withValues(alpha: 0.55),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              elevation: 0,
+            ),
+            child: _isLoading
+                ? const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(
+                      color: Colors.white,
+                      strokeWidth: 2.5,
+                    ),
+                  )
+                : Text(
+                    'Kirim Ulang Tautan Verifikasi',
+                    style: GoogleFonts.inter(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(
+            'Sudah verifikasi? Ke Halaman Login',
+            style: GoogleFonts.inter(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: Colors.white.withValues(alpha: 0.85),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _StepIndicator extends StatelessWidget {
@@ -535,17 +689,23 @@ class _StepIndicator extends StatelessWidget {
     return Row(
       children: [
         _dot(active: true, done: step > 0, label: '1'),
-        Expanded(
-          child: Container(
-            height: 2,
-            margin: const EdgeInsets.symmetric(horizontal: 8),
-            color: step > 0
-                ? const Color(0xFF1D6AE5)
-                : Colors.white.withValues(alpha: 0.2),
-          ),
-        ),
-        _dot(active: step > 0, done: false, label: '2'),
+        _line(step > 0),
+        _dot(active: step >= 1, done: step > 1, label: '2'),
+        _line(step > 1),
+        _dot(active: step >= 2, done: false, label: '3'),
       ],
+    );
+  }
+
+  Widget _line(bool filled) {
+    return Expanded(
+      child: Container(
+        height: 2,
+        margin: const EdgeInsets.symmetric(horizontal: 8),
+        color: filled
+            ? const Color(0xFF1D6AE5)
+            : Colors.white.withValues(alpha: 0.2),
+      ),
     );
   }
 

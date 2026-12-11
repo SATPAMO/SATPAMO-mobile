@@ -9,8 +9,8 @@ import 'package:geolocator/geolocator.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 
-import '../../models/attendance_result.dart';
 import '../../services/api_service.dart';
+import '../../services/device_integrity.dart';
 import '../../services/notification_service.dart';
 import '../../services/face_verification_service.dart';
 import '../../services/prefs_cache.dart';
@@ -48,7 +48,6 @@ class CheckInScreen extends StatefulWidget {
 
 class _CheckInScreenState extends State<CheckInScreen> {
   String? _userId;
-  String? _userName;
 
   // Kamera & Foto Selfie
   Uint8List? _photoBytes;
@@ -70,6 +69,9 @@ class _CheckInScreenState extends State<CheckInScreen> {
   double? _targetLon;
   double _maxRadius = 100.0;
   bool _isGeofenceEnabled = true;
+  // Sesi presensi (buka/tutup) berbeda dari radar geofence: dosen bisa
+  // menutup sesi lebih awal, atau sesi berakhir otomatis saat jam selesai.
+  bool _isSessionOpen = false;
   double _calculatedDistance = 0.0;
   bool _isWithinRadius = true;
   bool _isMockLocation = false;
@@ -217,7 +219,6 @@ class _CheckInScreenState extends State<CheckInScreen> {
       final prefs = await PrefsCache.instance;
       setState(() {
         _userId = prefs.getString('userId');
-        _userName = prefs.getString('userName') ?? 'Mahasiswa';
       });
     } catch (_) {}
   }
@@ -336,6 +337,9 @@ class _CheckInScreenState extends State<CheckInScreen> {
           if (session['isActive'] != null) {
             isGeofenceEnabled = session['isActive'] == true;
           }
+          if (mounted) {
+            setState(() => _isSessionOpen = session['sessionOpen'] != false);
+          }
         }
       } catch (e) {
         debugPrint('[CheckInScreen] Error getActiveGeofenceSession: $e');
@@ -421,6 +425,14 @@ class _CheckInScreenState extends State<CheckInScreen> {
   Future<void> _handleShutterTap() async {
     if (_isSubmitting) return;
 
+    if (!_isSessionOpen) {
+      CustomPopups.showError(
+        context,
+        'Sesi presensi sudah ditutup. Mahasiswa tidak dapat check-in lagi.',
+      );
+      return;
+    }
+
     // Proteksi Anti-Fake GPS sebelum ambil foto / presensi
     if (_isMockLocation ||
         (_currentPosition != null && _currentPosition!.isMocked)) {
@@ -490,6 +502,22 @@ class _CheckInScreenState extends State<CheckInScreen> {
   }
 
   Future<void> _processAttendance() async {
+    if (widget.kelasId == null || widget.kelasId!.isEmpty) {
+      CustomPopups.showError(context, 'Pilih mata kuliah aktif sebelum melakukan presensi.');
+      return;
+    }
+    if (_userId == null || _userId!.isEmpty || _photoBase64 == null) {
+      CustomPopups.showError(context, 'Data akun atau foto selfie belum tersedia. Presensi tidak dapat dikirim.');
+      return;
+    }
+    if (!_isSessionOpen) {
+      CustomPopups.showError(
+        context,
+        'Sesi presensi sudah ditutup. Mahasiswa tidak dapat check-in lagi.',
+      );
+      return;
+    }
+
     // Proteksi ganda anti-Fake GPS
     if (_isMockLocation ||
         (_currentPosition != null && _currentPosition!.isMocked)) {
@@ -505,6 +533,16 @@ class _CheckInScreenState extends State<CheckInScreen> {
         context,
         'Presensi Ditolak! Anda berada di luar radius presensi (${_calculatedDistance.toStringAsFixed(0)} meter). Toleransi dosen: ${_maxRadius.toStringAsFixed(0)}m.',
       );
+      return;
+    }
+
+    // Penanda keamanan perangkat (Android): lokasi tiruan di level sistem
+    // atau aplikasi Fake GPS yang terpasang.
+    final deviceFlags = await DeviceIntegrity.collect();
+    if (!mounted) return;
+    final deviceRejection = DeviceIntegrity.rejectionReason(deviceFlags);
+    if (deviceRejection != null) {
+      CustomPopups.showError(context, 'Presensi Ditolak! $deviceRejection');
       return;
     }
 
@@ -564,6 +602,7 @@ class _CheckInScreenState extends State<CheckInScreen> {
             altitude: _currentPosition?.altitude,
             speed: _currentPosition?.speed,
             deviceTimestamp: _currentPosition?.timestamp.toIso8601String(),
+            deviceFlags: deviceFlags,
             notes: 'Presensi ${widget.mataKuliah}',
           ).timeout(const Duration(seconds: 15));
 
@@ -637,51 +676,7 @@ class _CheckInScreenState extends State<CheckInScreen> {
         }
       }
 
-      // Fallback: simulasi sukses (offline)
-      await Future.delayed(const Duration(milliseconds: 400));
-      if (!mounted) return;
-      setState(() {
-        _isSubmitting = false;
-        _statusMessage = '';
-      });
-
-      final dummyResult = AttendanceResult(
-        id: 'att-${DateTime.now().millisecondsSinceEpoch}',
-        mahasiswaId: _userId ?? 'mhs-1',
-        name: _userName ?? 'Mahasiswa',
-        nim: '220101001',
-        jurusan: 'Teknik Informatika',
-        semester: 4,
-        status: 'PRESENT',
-        checkIn: DateTime.now().toIso8601String(),
-        location: LocationVerification(
-          distance: _calculatedDistance,
-          isValid: _isWithinRadius && !_isMockLocation,
-          campusLat: _targetLat ?? (_currentPosition?.latitude ?? 0.0),
-          campusLon: _targetLon ?? (_currentPosition?.longitude ?? 0.0),
-          maxRadius: _maxRadius,
-          isMocked: _isMockLocation,
-        ),
-        ai: AiVerification(
-          verdict: 'APPROVED',
-          isRealPerson: true,
-          isFaceClear: true,
-          spoofDetected: false,
-          confidence: 98,
-          reason: 'Verifikasi wajah dan GPS valid',
-          environment: 'Ruang 207',
-        ),
-      );
-
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => ResultScreen(
-            result: dummyResult,
-            mataKuliah: widget.mataKuliah,
-            jadwalRuang: widget.jadwalRuang,
-          ),
-        ),
-      );
+      throw Exception('Data presensi tidak lengkap. Silakan ulangi proses presensi.');
     } catch (e) {
       if (mounted) {
         setState(() {

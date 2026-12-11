@@ -71,6 +71,13 @@ class _LoginScreenState extends State<LoginScreen> {
           MaterialPageRoute(builder: (_) => const DashboardScreen()),
         );
       } else {
+        if (result['code'] == 'EMAIL_NOT_VERIFIED') {
+          CustomPopups.showError(
+            context,
+            'Email belum diverifikasi. Buka tautan di email Anda terlebih dahulu untuk melanjutkan login.',
+          );
+          return;
+        }
         CustomPopups.showError(context, result['message'] ?? 'Login gagal.');
       }
     } catch (e) {
